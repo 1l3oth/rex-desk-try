@@ -389,7 +389,8 @@ details.tl[hidden]{display:none}
 .rex-core .rc-o0{--t:6s}.rex-core .rc-o1{--t:9s;animation-direction:reverse}.rex-core .rc-o2{--t:7.5s;rotate:140deg}.rex-core .rc-o3{--t:12s;rotate:60deg}.rex-core .rc-o4{--t:10s;rotate:220deg;animation-direction:reverse}
 :is(.item,.seat).is-working .rex-core .rc-orbit{animation-duration:calc(var(--t,8s) / 4)}
 :is(.item,.seat).is-working .rex-core .rc-glow{opacity:.6;animation-duration:1.2s}
-:is(.item,.seat).is-asleep .rex-core .rc-orbit,:is(.item,.seat).is-asleep .rex-core .rc-glow{animation-play-state:paused}
+/* Asleep nothing moves: a movement that is only held still keeps every light a picture of its own, put together again for each drawn frame. */
+:is(.item,.seat).is-asleep .rex-core :is(.rc-orbit,.rc-glow){animation:none}
 :is(.item,.seat).is-asleep .rex-core{filter:grayscale(.4) brightness(.85)}
 @keyframes rc-turn{to{transform:rotate(360deg)}}
 @keyframes rc-breathe{50%{opacity:.55;transform:scale(1.12)}}
@@ -417,7 +418,8 @@ html.has-win-bar .chat-shell{padding-top:40px}
 :root{--panel:color-mix(in srgb,#fff calc(var(--solid-mix) + 18%),rgba(255,255,255,.42))}
 html[data-theme=dark]{--panel:color-mix(in srgb,#151922 calc(var(--solid-mix) + 22%),rgba(255,255,255,.04))}
 .rail,.stage-main,.stage>.side{contain:layout paint}
-.feed{contain:content;overscroll-behavior:contain}
+/* A layer of its own: a new word then draws its own line again, not the whole chat with all its bubbles. */
+.feed{contain:content;overscroll-behavior:contain;will-change:transform}
 html,body{height:100%;overflow:hidden}
 .chat-shell{height:100dvh;max-height:100dvh;overflow:hidden}
 .head-actions [data-action="chat-to-room"].head-add::before{content:none}

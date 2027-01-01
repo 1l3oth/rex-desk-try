@@ -19,12 +19,12 @@ Find the job in the first table, open that file, and search for the name given. 
 | Which chat opens on start or reload, and its scroll place | `ui/src/lib/last-chat.ts`; read in `ui/src/routes/index.tsx` and `ui/src/lib/follow-end.ts` |
 | AI accounts showing at once, then checked | `ui/src/classic/tour-ai.tsx` `seedTourAi`, `loadTourAi`; the page "Your AIs" in `ui/src/features/ais/data.ts` and `left.tsx` |
 | What an agent is doing now (chat, sidebar, island, `desk_team`) | `src/coordinator.js` `liveStatus` (from `setActivity`, kept in memory and laid over the runs in `snapshot` and the chat copy, never saved on the run, and open waits; Claude's `agent-step` in `src/runners.js` reports a step as it starts); drawn with `nowText` in `ui/src/classic/rail.tsx` |
-| How a message looks | `ui/src/lib/markdown.ts` for text, `ui/src/components/chat/activity.tsx` for steps (step lines in `ui/src/lib/tool-line.ts`), `public/chat.css` for style |
+| How a message looks | `ui/src/lib/markdown.ts` for text, `ui/src/components/chat/work.tsx` for the line of an agent at work and its steps (drawn by `ui/src/design/line` with `public/work-line.css`; words in `ui/src/lib/tool-line.ts`), `public/chat.css` for style |
 | The sentence that says what an agent does now, in every place | `doingLine` and `stepOf` in `src/doing-line.js` make it, `sentenceOf` in `src/coordinator.js` keeps the live one, `doingText` in `ui/src/lib/tool-line.ts` shows it in the person's language; keys, passwords and addresses are cut by `clean` in `src/doing-line.js` with `src/hide-secrets.js` |
 | How any screen should look (rules every UI change follows) | `docs/DESIGN-RULES.md`, and for pages, screens, panels and modals `docs/LAYOUT-RULES.md`; tokens in `public/chat.css` `:root`; checked by `scripts/design-check.mjs` (known older breaks in `test/design-allowlist.json`) |
 | The window for a new agent | `ui/src/features/new-agent/window.tsx`; who stands in it `team.ts`, what own words ask for `own-words.ts` |
 | A Settings page | `ui/src/features/settings/dialog.tsx` (frame, autosave) and one `tab-*.tsx` file per tab; a page inside a tab goes in `PAGES` there and is built on `inner.tsx` |
-| Needs you | `ui/src/components/tasks/inbox.tsx` (the desk and the line), `desk-asks.tsx` (each kind of question), `desk-outside.tsx` (questions of another AI) with `outside-changes.tsx` (what its task changed, lines compared by `ui/src/lib/line-diff.ts`), `desk-sheet.tsx` (question, tiles, box, the number keys; `hand` marks an answer they never press), `desk-pictures.tsx`; answers wait for Undo in `ui/src/lib/held.ts`; questions start in `src/coordinator.js` `ask`, `answer`; each question's notice (`src/notify.js`) opens that question, and an answered one shows its outcome (`settledEntry` in `ui/src/lib/inbox.ts`) |
+| Needs you | `ui/src/components/tasks/inbox.tsx` (the desk and the line), `desk-asks.tsx` (each kind of question), `desk-outside.tsx` (questions of another AI, and of an own agent that read outside words) with `outside-changes.tsx` (what its task changed, lines compared by `ui/src/lib/line-diff.ts`), `desk-sheet.tsx` (question, tiles, box, the number keys; `hand` marks an answer they never press), `desk-pictures.tsx`; answers wait for Undo in `ui/src/lib/held.ts`; questions start in `src/coordinator.js` `ask`, `answer`; each question's notice (`src/notify.js`) opens that question, and an answered one shows its outcome (`settledEntry` in `ui/src/lib/inbox.ts`) |
 | The owner's name in rooms | `Desk.personName` in `src/coordinator.js` (account name, else the name in Settings); used by `src/rooms.js` prompts and the room member list |
 | A pull request already open | `publishChecks` in `src/coordinator.js` asks GitHub (`pullRequestState`); a merged or closed one makes way for a new one. `publish` pushes to an open one, also one opened outside Rex Desk (`openPullRequest`), and returns its link |
 | Babysit | `ui/src/features/pages/babysit.tsx` the page, `ui/src/components/chat/babysit.tsx` the picker and the pill in the chat head (`head.tsx` `pill`); looks in `ui/src/styles/babysit.css`; `src/babysit.js` `dashboard` and `view` give the data |
@@ -56,7 +56,7 @@ Find the job in the first table, open that file, and search for the name given. 
 
 **Shadow clone.** `ShadowClones.clone` makes a worktree (`worktree`, `linkPackages`), `prompt` briefs the clone, and `bringBack` merges its commits. `src/link-guard.js` `safeRemoveWorktree` removes the `node_modules` link before the folder.
 
-**Phone.** The desk keeps one socket to `api.rexdesk.dev` (`PhoneRelay` in `src/phone-relay.js`, frames in `src/phone-relay-frame.js`). Each request is replayed on the local server, so the phone shows the same `public/` files. The other end is `rex-desk-api/src/relay.ts`. The relay's edge cuts a working socket every hour or two (code 1006): the desk dials back in half a second, and the phone's `public/boot-watch.js` says "server stopped" only after 15 s without an answer.
+**Phone.** The desk keeps one socket to `api.rexdesk.dev` (`PhoneRelay` in `src/phone-relay.js`, frames in `src/phone-relay-frame.js`). Each request is replayed on the local server, so the phone shows the same `public/` files. The other end is `rex-desk-api/src/relay.ts`. The relay's edge cuts a working socket every hour or two (code 1006): the desk dials back in half a second. A line without a welcome 30 s after the dial is given up and dialled again (`awaitWelcome`). The phone's `public/boot-watch.js` says "server stopped" only after 15 s without an answer.
 
 **A new phone.** A phone needs one yes on this computer: `admit()` in `src/phone-relay.js` lets in only a phone on this computer's list (`src/phone-list.js`, the file `phones.json` in the desk's folder with a second copy next to it, never a shared record). Any other gets the waiting page with a number (`src/phone-door.js`), and the window on this computer asks with the same number (`ui/src/components/phone-door.tsx`). Where phones were in use before, every phone of the account still comes in for 14 days and is written down. They begin when the line to our server is up for the first time, and their last day is also kept in the desk's database (record `phone-door`), so a lost list does not start them again. While another program holds the file, an open page hears 503 (try again), not that its phone is out. `phoneRelay.approved(phoneId)` is true only for a phone that got its yes here, not for one that came in by itself or was allowed with a code before: ask that before a phone gets to do more than use the desk. A phone that is in without a yes asks for it from its open page (`ownYes()`, `/api/phone-yes`): the same question with a number on the window here, started only by that phone (`ui/src/components/phone-yes.tsx`). Until then what other AIs ask reaches it without words: one card in Needs you, and "Later" keeps it away on that device until something new waits (`ui/src/lib/waits-there.ts`). A no, or "Sign this phone out" in Devices, also ends that phone's sign-in on the account's server a few seconds later (`signOutLeft()`), and its notices with it. The sign-ins still to be ended are the list `ending` in the same file.
 
@@ -97,6 +97,7 @@ Find the job in the first table, open that file, and search for the name given. 
 - `src/toolbox.js`: `desk_find` and `desk_run`: the person's other MCP tools and skills
 - `src/processes.js`: running programs (finds claude, codex and gh in their install folders when PATH is stale), git helpers, making worktrees, free ports
 - `src/push-words.js`: `publishIntent`: what a message of the person says about publishing (push, pull request, a stop, or nothing). "Deploy" and the like count only where `goesOutDirect` in `src/coordinator.js` says so, and only when everything around the word is on its lists. What follows "push to main" must be on `MAIN_TAIL`. New sentences go into the table in `test/publish-consent.test.js`
+- `src/pull-finder.js`: pull requests opened outside Rex Desk, found by the branch of a run: one question per project in 15 minutes, and at once when a card is opened
 - `src/push-problem.js`: why a git push failed, in one line for the person
 - `src/headless.js`: starts programs with no console window on Windows
 - `src/stall-watch.js`: logs every freeze over 2 seconds with what the server was doing
@@ -104,6 +105,7 @@ Find the job in the first table, open that file, and search for the name given. 
 - `src/reach.js`: network settings for slow lines and office certificates, why a call failed, one safe retry
 - `src/cut-log.js`: logs every connection the server cuts or that ends before its answer
 - `src/one-desk.js`: one server per data folder (`runtime.lock`): whose process number is in it, after a hard stop too. The installed app asks its own program (`src/native.js`), a source checkout tasklist and PowerShell. The window asks the same in `desktop/src-tauri/src/owner.rs`, and starts the new server as soon as an old one that closes slowly is gone (`takeover.rs`)
+- `desktop/src-tauri/src/data_note.rs`: which folder holds the data (the note in `.rexdesk`); while its drive is away nothing is opened, the note stays, and the start page offers "Try again" and "Choose another folder" (`folder_window.rs` opens the system's window for it); the note changes only once the person chose a folder that works
 - `src/window-key.js`: the key a window of this computer needs for "stay signed in", in the app's own folder; new when the desk moves out of that folder; the desktop app sends it in the address (`desktop/src-tauri/src/window_key.rs`)
 - `src/terminal-door.js`: the one entrance to the terminals: every `/api/door/` address, who gets in, and what ends at sign-out
 - `src/door-key.js`: the key of that entrance, new at every start, in a folder of this person alone; with it the server also proves itself to the desktop app
@@ -114,6 +116,7 @@ Find the job in the first table, open that file, and search for the name given. 
   - `desktop/terminal-files.mjs`: which files of `node-pty` go into the app
 - `src/person-env.js`: the settings of a program that is the person's own, without those of Rex Desk and its agents
 - `src/exit-log.js`: logs why the server exits, or that the last one was stopped from outside
+- `src/before-stop.js`: notes the programs the server starts and its big file jobs (`fileJob`), names only; after a stop from outside the next start puts the last two minutes into the log
 - `src/app-guard.js`: stops agents from harming Rex Desk itself
 
 ### AIs and runners
@@ -160,6 +163,7 @@ Find the job in the first table, open that file, and search for the name given. 
 - `src/rooms.js`: group chats, mentions, meetings (a room with a host; the meeting tools never touch an ordinary group chat); `writing` marks a member only while its run writes in that room
 - `src/waits.js`: waits on CI, processes, and files; background jobs
 - `src/doings.js`: what an agent did in a chat, as short rows with its steps, for the right side (`/api/runs/<id>/doing`)
+- `src/work-kind.js`: which of the seven kinds of work a tool is (thinks, reads, searches, writes, runs, asks, looks), for the pictures of the chat line and of the small screen, the same for every AI
 - `src/doing-line.js`: the plain sentence for what an agent does now, and for one tool call
 - `src/schedules.js`: scheduled messages
 - `src/idle-check.js`: always on, an idle agent picks up its own unfinished work
@@ -195,7 +199,7 @@ Find the job in the first table, open that file, and search for the name given. 
 - `src/outside/talk.js`: `lockedTurn`, one question from another AI answered by an AI that can only read one folder (Claude, OpenRouter or Codex, nothing saved), and `Copies`, the clean project copies kept ready for it
 - `src/outside/no-address.js`: `withoutAddress`, the local step a locked Claude talk reaches its model through, so the signed-in person's email address never leaves this computer
 - `src/outside/read-tools.js`: the only tools Codex has in that talk: read, list and search inside its folder
-- `src/outside/mark.js`: marked chats. After words from an AI from outside or a connected tool, a chat asks before it sends, deletes, remembers, schedules, opens an untyped address or runs more than a look; what it hands on keeps the mark. The first time a connected tool makes an agent stop, the person is offered to skip the question for that tool
+- `src/outside/mark.js`: marked chats. After words from an AI from outside or a connected tool, a chat asks before it sends, deletes, remembers, schedules, opens an untyped address or runs more than a look; what it hands on keeps the mark. One card for one such chat, of the agent that asks (its face, whose words it read, the step folded away): a yes lets the chat go on like an order typed there, a typed order takes the card away. The first time a connected tool makes an agent stop, the person is offered to skip the question for that tool
 - `src/outside/fixed.js`: a connected tool is held to what it said about itself; a change turns it off until the person allows it.
 
 **AI usage.** Every token of every AI and what it is worth in dollars, by day, agent, task, project, model, account and chat, in total and for each AI. The logs the AIs write anyway are the source, read only while somebody looks; the desk keeps only sums. The page reads `/api/ai-usage`: every range in one answer.
@@ -266,6 +270,7 @@ Find the job in the first table, open that file, and search for the name given. 
 - `src/rexdesk-account.js`: Rex Desk account: sign-in, cloud key, billing
 - `src/feature-flags.js`: features the account server allows, kept for offline
 - `src/news.js`: our own notices and banners: what came, in which language, what was read or closed, and the offers switch; `src/news-routes.js`: `/api/news…`
+- `src/shares.js`: pages a person shared with people outside: the list, the link, who knocks, and `/api/shares…`; `src/share-page.js`: gets one page ready to go out (its pictures in it, looked through, not too big), in a worker; `src/share-words.js`: who is at the door, in words
 - `src/news-page.js`: the locked frame of a banner: only our script `public/news/frame.js` runs in it and only our own pictures come; `src/banner-html.js`: how a banner is cleaned and the little style before it, the same file as on our server
 - `src/pulse.js`: usage counts for the account service, numbers only, with a switch in Settings
 - `src/account-door.js`: signing in to that account from the app window: first proof, second step, the 3 days, trust; it holds a sign-in, half or whole, also one from the browser, until a desk is open
@@ -296,13 +301,15 @@ Find the job in the first table, open that file, and search for the name given. 
 - `src/upload-queue.js`: changes waiting for the cloud, sent in steps that fit
 - `src/unsaved-notice.js`: says once that changes from the other computers cannot be saved here, and when that works again
 - `src/turso-setup.js`: one-click Turso sign-in
-- `src/file-backup.js`: cloud copy of files; a file that is refused or gets no answer waits and the others go on (`refused`, `rests`), many in a row or an account that answers nothing (`putFile`) pause the round; `moveToFolder` takes the files of very old backups out of the database
+- `src/file-walk.js`: looks through the folders of the cloud copy beside the other work, remembers a folder that did not change, and leaves out what a test browser keeps for itself
+- `src/file-backup.js`: the newest goes up first, of what is older a few in each round (`round`); cloud copy of files; a file that is refused or gets no answer waits and the others go on (`refused`, `rests`), many in a row or an account that answers nothing (`putFile`) pause the round; `moveToFolder` takes the files of very old backups out of the database
 - `src/file-names.js`: the files of a locked cloud copy: hidden names, the entry that says which file each one is, renaming and cleaning up
 - `src/notes-merge.js`: merges notes from two computers
 - `src/peers.js`: sync between the person's computers; a chat's shared files are looked at and read off the main thread, one look per chat at a time; synced records are applied in short turns, one packet at a time; the notes that tell the other computers what changed go at most once every `NOTE_MS`, what comes in between goes together
 - `src/peer-files.js`: files that are on another computer
 - `src/chat-split.js`: two copies of one chat after a move
 - `src/chat-links.js`: every link a chat shared, for the chat info Links list
+- `src/desk-answer.js`: the whole desk (`/api/state`) for the window on this computer: after the first answer only what changed since; `ui/src/lib/desk-parts.ts` puts it together
 - `src/chat-page.js`: one page of a chat counted in messages, with the work steps between them as a number; older pages from a cursor
 - `src/chat-reads.js`: the last messages and links kept of each chat, so only new rows are read; long reads in a worker
 - `src/phone-relay.js`: phone through `api.rexdesk.dev`
@@ -361,6 +368,7 @@ The app is React in `ui/src` (TanStack Router and Query, Zustand), built by `npm
 - `ui/src/lib/boot.ts` and `FirstDesk` in `ui/src/routes/__root.tsx`: the start screen stays until the desk answers once, never an empty desk or an error
 - `ui/src/lib/last-chat.ts`: the last open chat and its scroll place, kept for the next start
 - `ui/src/lib/chat-log.ts`: a chat as the page holds it: its newest page, older pages and opened steps joined in one list
+- `ui/src/lib/page-cards.ts`: a page card far from the screen is emptied and loads again before it is seen (`restPageCards`)
 - `ui/src/lib/older.ts`: older messages load while scrolling up, and the place being read stays
 - `ui/src/lib/desk-line.ts`: Needs you: the order of the line, where each agent stands, and how a question is cut into a headline and the rest
 - `ui/src/lib/held.ts`: an answer given in Needs you waits a few seconds for Undo before it is sent; leaving the page sends it
@@ -373,6 +381,8 @@ The app is React in `ui/src` (TanStack Router and Query, Zustand), built by `npm
 - `ui/src/styles/composer-float.css`: the glass message box, its chip, ring and popups
 - `ui/src/styles/glass.css`: the one glass look of every floating piece (head pills, message box, popups, menu, plan trail, island), tied to the glass slider, plus the short wait before hover-only buttons fade out
 - `ui/src/lib/hover-grace.ts`: `useHoverGrace`, hover popups that open fast and stay a moment after the pointer leaves (plan trail, More menu)
+- `ui/src/lib/said-time.ts`: a moment in a sentence (Fri 7:00 AM), on the clock of the zone it belongs to; the names of days are in `ui/src/lib/i18n.ts` (`dayName`, `dateText`), Khmer ones too
+- `ui/src/components/small-picture.tsx`: a file as a small still picture in a list (Gallery, attachments, pins, Settings, Files); `ui/src/lib/small-pictures.ts` makes each one once, only when its place is in view, and says whether the file is a film
 - `ui/src/components/files/shared.tsx`: media, files, and links of a chat: found in its messages, and drawn as lists for the Gallery and a group chat
 - `ui/src/components/chat/pins.tsx`: pins
 - `ui/src/components/chat/sidebits.tsx`: side tabs of a group chat, sub-agent cards, finished report line, grey loading rows
@@ -388,6 +398,7 @@ The app is React in `ui/src` (TanStack Router and Query, Zustand), built by `npm
 - `ui/src/lib/computers.ts`: names and pictures of the account's computers, and the one this phone page came from; the ready pictures are in `ui/src/lib/computers-pictures/`, built into the app
 - `ui/src/components/computer-chip.tsx`: that computer beside "Chats" on a phone
 - `ui/src/lib/last-desk.ts`: a small copy of the last desk and the chats opened last, kept in this browser for one account, shown until the desk answers
+- `ui/src/components/chat/live-reply.tsx`: the reply as it is written, kept out of the chat page so that a new word draws only its own bubble (`useLiveReply`, `LiveReply`)
 - `ui/src/components/chat/live-wait.tsx`: `LiveWait`, a chat with no copy yet shows the agent's plan step, its action and the files it touched over glass placeholder bubbles
 - `ui/src/components/chat/head.tsx` and `ui/src/lib/chat-head.ts`: the floating chat head (agent chats and group chats): one name pill (avatar with the activity badge, plan bar with the last steps on hover, the phone's back arrow, a dot while the chat is also open in the Claude app), Stop, and one More menu that holds everything else (side panel, own window, keep on top, see-through, Claude app, voice); in an own window it also drags the window and keeps the window buttons in the top-right corner; `Stage` with `float` lets the messages scroll under it
 - `ui/src/lib/detach.ts`: a chat in its own window (detach, bring back, see-through keys, `sideRoom`: the window grows to the right for the side panel, or the panel slides over as a sheet); the window itself is `detach` and its `grow` action in `desktop/src-tauri/src/main.rs`
@@ -400,6 +411,7 @@ The app is React in `ui/src` (TanStack Router and Query, Zustand), built by `npm
 - `ui/src/components/playbook.tsx`: playbook step row and editor; `ui/src/features/pages/project.tsx`: project page
 - `ui/src/components/notices.tsx`: notifications
 - `ui/src/features/news/data.ts`: our own notices on the page: when they are asked for, which banner is next, which one stays; `host.tsx` beside it loads the rest only when there is one
+- `ui/src/features/share/`: Share: `window.tsx` (the small window, the button in the full view, the buttons in the messages), `list.tsx` ("Shared" in the Gallery), `data.ts` (what the engine knows, when it asks), `words.ts` (who is at the door), `icons.tsx`, `share.css`
 - `ui/src/features/news/banner.tsx`: the banner that pops up (only its X closes it), `frame.tsx`: its locked frame and what may come out of it, `quiet.ts`: the moment it may open, `code.ts`: its copy and "use this code" buttons, `news.css`: how it looks and moves
 - `ui/src/features/news/list.tsx`: our own notices in Notifications (rows, the tab "Rex Desk", the dot on the bell); `line.tsx`: the small line for a note without a banner; `offers.tsx`: the switch "Show me offers"; `words.tsx`: a small note drawn from its text with `public/news/notice-text.js`, the same file as on our server
 - `ui/src/lib/open-address.ts`: the one function that opens an address from outside in the browser
@@ -427,6 +439,7 @@ The app is React in `ui/src` (TanStack Router and Query, Zustand), built by `npm
 - `ui/src/classic/side.tsx`: the pages Messages, Files and About of the right side of an agent's chat, and what its blocks share. A task between agents stands in Messages, never in the chat (`transcript` in `ui/src/lib/chat.ts` leaves it out); its whole text and answer come from `/api/team/:id` when they are opened
 - `ui/src/side/side.tsx`: the right side of an agent's chat: the board, or one block over the whole panel; a closed one draws and reads nothing
 - `ui/src/side/board.tsx`: the board: blocks in the order of the list; one draws again only when its own data changed and it is in sight; what stands in the blocks is drawn in `ui/src/styles/side-board.css` (also for a phone and for Calm), the glass they are made of on a computer in `public/side-glass.css`, with the values both sides share at the top of `public/sidebar.css` and the ground of a look in `public/khmer.css`; which board an agent shows, the ready-made ones, and what moving a block does to the list: `ui/src/side/boards.ts`
+- `ui/src/design/`: the parts new screens are built from (`index.ts` is the one import, `DESIGN.md` says which part for what); `living/` is the page that shows them, Lively beside Calm; `templates/` is what to copy for a page, panel, block, popup, menu, question or phone sheet; `look/` is the window `npm run look` photographs; `kit/` turns the short tags of a loose page into the same parts
 - `ui/src/side/own-desk.tsx`: the agent's own desk close up in the widget Now, with the faces, lamps and the light between two of them; `ui/src/side/flow-line.tsx` draws the flowing line on it from the numbers of `ui/src/side/flow.ts`; `ui/src/side/alive.tsx`: the small living parts widgets share (a face with its mood, words that roll in, rows that glide or light up); `ui/src/side/rolling.tsx`: numbers whose digits roll; `ui/src/side/icons.tsx`: the small pictures before the names
 - `ui/src/lib/moods.ts`: how every agent feels, worked out by the left side and read by the right one, so a face moves on both sides in the same moment
 - `ui/src/side/arrange.ts`: arranging a board: what is saved for one agent or for all, the way back, and the line of the first visit; by hand, also outside of Arrange by the title line, and by the corner: `drag.ts`; pinned blocks that stay in sight: `pins.ts`; every choice with the glass drop that slides: `choice.tsx`; blocks that glide to their place: `glide.ts`. On a computer it is edited as on an iPhone: every step with its way back in `ui/src/side/steps.ts`, the menu of one widget in `ui/src/side/menu.tsx`, a right click or a resting finger in `ui/src/side/press.ts`, its back in `ui/src/side/back.tsx` with the rows of `ui/src/side/style-rows.tsx`, and Add widget with the widgets at work in `ui/src/side/sheet.tsx`. Who has a widget: the sheet with the desks of the left side `ui/src/side/who.tsx`, giving with its way back `ui/src/side/give.ts`, the sign at the pointer on the way to a desk `ui/src/side/carry.ts`, the desks as the left side shows them `ui/src/lib/seated.ts`, and the widgets of a group chat `ui/src/side/room-board.tsx`. On a phone: the ready-made boards, the tray and the window for size and style in `tools.tsx`
@@ -508,6 +521,12 @@ The app is React in `ui/src` (TanStack Router and Query, Zustand), built by `npm
 - `scripts/browser-test.js`: the recorded end-to-end test (`npm run test:browser`)
 - `scripts/verify.js`: syntax check of every file
 - `scripts/model-ids-check.mjs`: fixed model names written in code (runs in `npm test`)
+- `scripts/design/kit.mjs`: `npm run kit -- <folder or page.html>`, the kit for loose drawings and reports (`docs/design/kit/start.html`), or one file of such a page
+- `scripts/design/names.mjs`: writes `docs/design/NAMES.md` out of the real styles
+- `scripts/design/look.mjs`: `npm run look -- <file>`, two sheets of pictures of a new thing in the app, and ten questions about it
+- `scripts/design/build.mjs`: makes the living page of the design parts, one file that needs no server
+- `scripts/design-hints.mjs`: what the design check says to use instead (the nearest name, the part), and its advice
+- `lint/route-tree.mjs`: makes `ui/src/routeTree.gen.ts` for the type check, so a fresh checkout needs no build first
 - `scripts/design-check.mjs`: new code in ui/src that breaks docs/DESIGN-RULES.md, or a centered page column that breaks docs/LAYOUT-RULES.md
 - `scripts/black-screen-heal-test.ps1`: freezes a test desk's WebView2 GPU process (port 4337, never 4317) and checks the window draws again by itself (`desktop/src-tauri/src/heal.rs`)
 - `scripts/webview2-watch.ps1`: read-only log of which WebView2 process is replaced while the window heals

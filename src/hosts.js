@@ -35,6 +35,13 @@ export function untaken(state) {
 export const unreadOf = (held, stopped = false) => (held || []).filter(item => !(stopped && item.given));
 // For a program that has ended: nothing of it is read any more.
 export const forgetUntaken = state => { for (const file of [state?.message, specOf(state), state?.journal, state?.stateFile]) gone(file); };
+// What a program that is gone left behind the place read last. Words it was still writing are no news: they go with it. ended: it said itself how its turn ended.
+const WRITING = /^\{[^{]*"type":"event","kind":"agent-text-partial"/, ENDED = /^\{[^{]*"type":"(?:done|error)"/;
+export function leftBehind(state) {
+  let lines = [];
+  try { lines = readFileSync(state.journal).subarray(state.offset || 0).toString('utf8').split('\n').filter(line => line.trim()); } catch { /* no journal: nothing is left */ }
+  return { news: lines.some(line => !WRITING.test(line)), ended: lines.some(line => ENDED.test(line)) };
+}
 const PLAIN = ['run', 'cwd', 'projectDirectory', 'token', 'sourcePath', 'mcpUrl', 'model', 'agentEnv', 'javaEnv', 'artifactDirectory', 'uploadsDirectory', 'extraMcp', 'remote', 'guard', 'gateway', 'mcpOff', 'teamHooks', 'smallCopy'];
 
 export class HostRunner {
@@ -175,10 +182,12 @@ export class HostRunner {
             try { seen = this.state.offset + readSync(fd, chunk, 0, chunk.length, this.state.offset); } finally { closeSync(fd); }
             // Only whole lines, counted in bytes: the last one may still be half written, even in the middle of a letter.
             const end = chunk.lastIndexOf(10) + 1, offset = this.state.offset + end; quiet = 0;
+            let news = false;
             for (const line of chunk.toString('utf8', 0, end).split('\n')) {
               if (!line.trim()) continue;
               const entry = JSON.parse(line);
               const lost = entry.type === 'error' && entry.missing ? /'([^']+)'/.exec(entry.message)?.[1] || 'of Rex Desk' : '';
+              news ||= entry.kind !== 'agent-text-partial';
               if (!['unread', 'taken', 'given', 'read', 'error'].includes(entry.type)) this.heard = true;
               if (entry.type === 'taken') this.letterTaken(entry.id);
               else if (entry.type === 'event') this.options.event(entry.kind, entry.data);
@@ -189,7 +198,8 @@ export class HostRunner {
               else if (entry.type === 'done') { this.save({ offset }); return finish(resolve, { status: 'completed' }); }
               else if (entry.type === 'error') { this.save({ offset }); return finish(reject, lost && !this.heard ? unread(missingText(lost)) : new Error(lost ? missingText(lost) : entry.message)); }
             }
-            this.save({ offset });
+            // Words still being written are read again after a restart without harm, so they alone are not worth a write of the whole record.
+            if (news) this.save({ offset }); else this.state = { ...this.state, offset };
           } else if (++quiet * this.pollMs > 3000 && this.state.pid && !alive(this.state.pid)) {
             // It writes its state file before anything else, so without one the message was never begun.
             const never = !size && !this.state.offset && !this.state.port && !existsSync(this.state.stateFile);

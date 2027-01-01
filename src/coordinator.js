@@ -75,6 +75,7 @@ import { issueBranch, uniqueBranch, provisionalTitle } from './branches.js';
 import { effectiveRepository } from './project-detect.js';
 import { inspectRepository } from './repositories.js';
 import { Worktrees, longPath } from './worktrees.js';
+import { PullFinder } from './pull-finder.js';
 import { ProjectRules } from './project-rules.js';
 import { ChatSplits } from './chat-split.js';
 import { Pins } from './pins.js';
@@ -88,7 +89,7 @@ import { plainCommand, startOf } from './card-command.js';
 import { settingsHere } from './terminals.js';
 import { voiceBriefing, VOICE_RULE, VOICE_REMINDER, VOICE_GREETING } from './voice-briefing.js';
 import { freeMemory } from './free-memory.js';
-import { HostRunner, forgetUntaken, hostAlive, installedGone, unreadOf, untaken } from './hosts.js';
+import { HostRunner, forgetUntaken, hostAlive, installedGone, leftBehind, unreadOf, untaken } from './hosts.js';
 import { dropCopies } from './versions.js';
 import { ReadyPrograms } from './ready-programs.js';
 import { LocalRunner, lightSystem, withoutRepeats } from './local-runner.js';
@@ -109,6 +110,7 @@ import { hideTelegramTag, typedWords, TURN_FAILED, TURN_WAITS } from './telegram
 import { boardForAll, boardOf, giftsHere } from './side-board.js';
 import { Widgets } from './widgets.js';
 import { LivePages } from './live-pages.js';
+import { fileJob } from './before-stop.js';
 
 const exec = promisify(execFile);
 const EVIDENCE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.webm': 'video/webm', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.pdf': 'application/pdf', '.txt': 'text/plain', '.log': 'text/plain', '.json': 'application/json', '.html': 'text/html', '.zip': 'application/zip' };
@@ -298,7 +300,7 @@ export class Desk {
     this.query = new TrackerQuery(store, this.sources, { fetcher: (...ask) => noted(fetch, this.usage.notes)(...ask), apiKey: () => this.openRouterKey(), env: () => this.agents.environment(this.store.config().provider), cwd: path.join(store.directory, 'coordinator'), ...(queryModel ? { model: queryModel } : {}) });
     this.presence = { focused: false, at: 0 }; this.notifier = new Notifier(store, { focused: () => this.presence.focused && Date.now() - this.presence.at < 45000, viewing: () => this.presence.view || '', enabled: () => !process.env.NODE_TEST_CONTEXT && this.store.config().notify !== false, copyWins: copy => Boolean(this.peers?.copyWins(copy)) }); this.rooms = new Rooms(this); this.memory = new Memory(memoryDirectory); if (store.cloud?.files) store.cloud.files.memoryDirectory = this.memory.directory; this.specialists = new Specialists(this); this.draining = false; this.mcpUrl = ''; this.closed = false; this.mcpSessions = new Map();
     if (!runnerFactory && installed) this.watchInstalled();
-    this.monitor = new Monitor(this); this.files = new Files(this); this.projectFiles = new ProjectFiles(this); this.shownFile = null; this.worktrees = new Worktrees(this);
+    this.monitor = new Monitor(this); this.files = new Files(this); this.projectFiles = new ProjectFiles(this); this.shownFile = null; this.worktrees = new Worktrees(this); this.pulls = new PullFinder(this);
     this.evidence = new Evidence(store, runId => this.run(runId), (runId, kind, data) => {
       store.event(runId, kind, data);
     }, () => this.mcpUrl);
@@ -329,6 +331,10 @@ export class Desk {
     this.agentBrowser = new AgentBrowser(this); this.evidence.agentBrowser = () => this.agentBrowser;
     this.agentReach = new AgentReach(this);
     if (store.cloud) store.cloud.onSpace = (level, space) => {
+      if (level === 'files') {
+        this.tellMain('**Your cloud space is full**, so new pictures and files stay only on this computer until there is room. Add 5 GB on rexdesk.app/pricing.', { cloudSpace: level });
+        return;
+      }
       const mb = bytes => Math.round(bytes / 1024 ** 2), gb = bytes => (bytes / 1024 ** 3).toFixed(bytes >= 1024 ** 3 ? 1 : 2);
       const text = level === 'still' ? `**Your cloud backup has not moved for ${space.minutes} minutes** (${space.waiting} changes wait). Nothing is lost: everything is on this computer, and it keeps trying by itself. Until it moves, your other computers do not see the newest changes from here. You can follow it in Settings, Account and backup.` : level === 'database' ? `**Your chats and settings take more cloud space than your plan has** (${mb(space.database.used)} of ${mb(space.database.limit)} MB). Nothing is lost: everything stays on this computer too. To make room, choose how long to keep chat history in Settings, Storage. Until then the cloud may be slow or stop taking new changes.` : level >= 95 ? `**Your cloud space is almost full** (${gb(space.files.used)} of ${gb(space.files.limit)} GB). Chats and changes keep syncing; new files wait here until there is room. Add 5 GB on rexdesk.app/pricing, or delete big files you no longer need.` : `**Your cloud space is 80% full** (${gb(space.files.used)} of ${gb(space.files.limit)} GB). Nothing to do yet; when it fills up, new files wait on this computer. You can add 5 GB on rexdesk.app/pricing.`;
       this.tellMain(text, { cloudSpace: level });
@@ -356,8 +362,12 @@ export class Desk {
   run(runId) { const run = this.store.get('run', runId); if (!run) throw new Error('Run not found.'); return run; }
   task(taskId) { const task = this.store.get('task', taskId); if (!task) throw new Error('Task not found.'); return task; }
   patchRun(runId, patch) { return this.store.put('run', runId, { ...this.run(runId), ...patch, updatedAt: now() }); }
+  // Part of every answer with the whole desk: the files of the projects are looked at again only every half minute.
   detection() {
-    return Object.fromEntries(this.store.config().repositories.map(repository => { const { detected } = effectiveRepository(repository); return [repository.id, { setupCommand: detected.setupCommand, testCommand: detected.testCommand, devCommand: detected.devCommand, from: detected.from, flow: Boolean(detected.flowRuntime), electron: Boolean(detected.electronRuntime) }]; }));
+    const { repositories } = this.store.config(), key = JSON.stringify(repositories), kept = this.detected;
+    if (kept?.key === key && Date.now() - kept.at < 30_000) return kept.found;
+    const found = Object.fromEntries(repositories.map(repository => { const { detected } = effectiveRepository(repository); return [repository.id, { setupCommand: detected.setupCommand, testCommand: detected.testCommand, devCommand: detected.devCommand, from: detected.from, flow: Boolean(detected.flowRuntime), electron: Boolean(detected.electronRuntime) }]; }));
+    this.detected = { key, at: Date.now(), found }; return found;
   }
   taskCounts() {
     const counts = { open: 0, waiting: 0, done: 0 };
@@ -788,8 +798,7 @@ export class Desk {
   }
   reattachHosts() {
     for (const run of this.store.list('run').filter(item => item.reattach === 'host')) {
-      const unread = run.host?.journal && existsSync(run.host.journal) && statSync(run.host.journal).size > (run.host.offset || 0);
-      if (!run.host || (!hostAlive(run.host.pid) && !unread)) {
+      if (!run.host || (!hostAlive(run.host.pid) && !leftBehind(run.host).news)) {
         const kept = untaken(run.host), message = run.a2aTurn ? '' : kept;
         // A message from outside gets a turn of its own again, so its sender gets the answer.
         if (kept && run.a2aTurn) deferA2a(this, run.a2aTurn);
@@ -872,21 +881,6 @@ export class Desk {
       request: { taskId: task.id, issue: task.title, provider: 'claude', note: 'An agent asked to start this run. It starts only if you approve.' }, method: 'dispatch' });
     if (answer.action !== 'accept') throw new Error('The human did not approve starting this run. Do not start it another way.');
     return this.startTask({ ...input, parentRunId });
-  }
-  async findPullRequests({ run = exec } = {}) {
-    const candidates = this.store.list('run').filter(item => item.role === 'worker' && item.branch && !item.prUrl && item.repositoryId);
-    for (const item of candidates) {
-      const repository = this.store.config().repositories.find(entry => entry.id === item.repositoryId);
-      if (!repository?.path) continue;
-      try {
-        const { stdout } = await run(ghCommand(), ['pr', 'list', '--head', item.branch, '--state', 'all', '--json', 'url,number,state,baseRefName', '--limit', '1'], { cwd: repository.path, windowsHide: true, timeout: 20000 });
-        const [pr] = JSON.parse(String(stdout || '[]'));
-        if (!pr?.url) continue;
-        const current = this.run(item.id), settled = terminalStates.has(current.state) || current.state === 'needs_evidence';
-        this.patchRun(item.id, { prUrl: pr.url, prNumber: pr.number, prState: pr.state, targetBranch: pr.baseRefName || current.targetBranch, ...(settled ? { state: 'published' } : {}) });
-        this.store.event(item.id, 'pull-request-found', { url: pr.url, number: pr.number, state: pr.state, note: 'Opened outside Rex Desk; found by the branch name.' }, true);
-      } catch {}
-    }
   }
   async startMain({ prompt = '', telegram, a2a = '', marked = '', ...picked } = {}) {
     if (this.store.list('run').some(run => run.role === 'coordinator' && (!run.main || run.computer === thisComputer()) && !terminalStates.has(run.state))) throw new Error('The main agent is already running. Talk to it in its chat.');
@@ -1227,7 +1221,8 @@ export class Desk {
         this.readyPrograms.remember(runId, { ...kept, run: started }, plain && this.readyPrograms.allowed(own) ? { directory: runner.directory, ...(this.hostOptions || {}) } : null);
       } else this.readyPrograms.drop(runId, 'this turn is of another kind');
       if (attach) {
-        this.store.event(runId, 'phase', { text: 'Rex Desk restarted; the agent kept working and is followed again' }, true);
+        // Not for a program that went down with the computer: its turn says by itself that it ended.
+        if (hostAlive(attach.pid) || leftBehind(attach).ended) this.store.event(runId, 'phase', { text: 'Rex Desk restarted; the agent kept working and is followed again' }, true);
         this.activity.delete(runId); this.patchRun(runId, { state: 'running', reattach: undefined, activity: undefined });
         for (const item of this.store.list('delivery').filter(entry => entry.runId === runId && entry.state === 'turn')) { bound.add(item.id); if (item.handedOver === 'sent') unconfirmed.add(item.id); else if (item.handedOver === 'delivered') delivered.add(item.id); }
         begun = true; if (typeof run.turnAccount === 'string') turnAccount = run.turnAccount;
@@ -3247,7 +3242,7 @@ ${feedbackText(answer)}` : declineNote(answer)}`] }); }
     if (this.closed || this.tidying || this.live.size || Date.now() - (Date.parse(last.at || '') || 0) < everyMs) return null;
     this.tidying = true;
     try {
-      const seen = { ...last.seen }, results = await this.tidyWorktrees({ seen, stop: () => this.closed || this.live.size > 0 });
+      const seen = { ...last.seen }, results = await fileJob('work folder tidy', () => this.tidyWorktrees({ seen, stop: () => this.closed || this.live.size > 0 }));
       if (this.closed) return results;
       for (const folder of Object.keys(seen)) if (!existsSync(folder)) delete seen[folder];
       this.store.put('meta', 'worktree-tidy', { at: results.some(result => result.stopped) ? last.at || '' : now(), seen });
@@ -3356,5 +3351,5 @@ ${feedbackText(answer)}` : declineNote(answer)}`] }); }
     if (starts.length) await Promise.race([Promise.all(starts), new Promise(done => { timer = setTimeout(done, ms); })]);
     clearTimeout(timer);
   }
-  async shutdown() { this.closed = true; await this.startsWritten(); await this.readyPrograms.close(); this.usage.close(); this.projectRules.close(); await this.stopNotes?.(); clearTimeout(this.memoryCopyTimer); clearTimeout(this.memoryCopyInTimer); await this.vaultCopies.close(); await this.checkIn.job?.catch(() => {}); await this.memoryCopying; this.reports.stop(); this.babysit?.close(); this.improve?.close(); this.waits.stop(); this.stopDiskWatch?.(); this.net.stop(); this.a2aRelay?.stop(); this.storage?.close(); void this.toolbox.closeAll().catch(() => {}); void this.agentBrowser.closeAll().catch(() => {}); for (const timer of this.localTimers || []) { clearTimeout(timer); clearInterval(timer); } this.peers.stop(); await Promise.allSettled([...this.live.entries()].map(([runId, active]) => active.runner instanceof HostRunner ? active.runner.detach() : this.stop(runId))); await this.evidence.stopAll(); await this.closeMcpSessions(); }
+  async shutdown() { this.closed = true; await this.startsWritten(); await this.readyPrograms.close(); this.usage.close(); this.projectRules.close(); await this.stopNotes?.(); clearTimeout(this.memoryCopyTimer); clearTimeout(this.memoryCopyInTimer); await this.vaultCopies.close(); await this.checkIn.job?.catch(() => {}); await this.memoryCopying; this.reports.stop(); this.babysit?.close(); this.improve?.close(); this.waits.stop(); this.stopDiskWatch?.(); this.net.stop(); this.a2aRelay?.stop(); this.shares?.stop(); this.storage?.close(); void this.toolbox.closeAll().catch(() => {}); void this.agentBrowser.closeAll().catch(() => {}); for (const timer of this.localTimers || []) { clearTimeout(timer); clearInterval(timer); } this.peers.stop(); await Promise.allSettled([...this.live.entries()].map(([runId, active]) => active.runner instanceof HostRunner ? active.runner.detach() : this.stop(runId))); await this.evidence.stopAll(); await this.closeMcpSessions(); }
 }

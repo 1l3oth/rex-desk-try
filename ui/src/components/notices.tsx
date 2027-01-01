@@ -15,6 +15,7 @@ import { live } from '../classic/live';
 import { detachedNow } from '../lib/detach';
 import { askAgain, markAllRead, markRead, useHere, useNewsNow, type News } from '../features/news/data';
 import { NewsRow, NewsTab } from '../features/news/list';
+import { openShareById } from '../features/share/data';
 
 // The bell's list of notices, the pop-ups for chats you are not looking at, and reading aloud a reply from another chat.
 type Prefs = { dndUntil?: number; quietNow?: boolean; inapp?: boolean; sound?: boolean; tone?: string; volume?: number; preview?: boolean; push?: { topic?: string } };
@@ -35,6 +36,7 @@ async function goTo(type: string, id = '') {
   if (type === 'notices') { useNotices.setState({ pane: true }); await refresh(); return; }
   closePane();
   // A question opens on itself in Needs you, even once it is answered, never just on the first one waiting.
+  if (type === 'share') { openShareById(id); return; }
   if (type === 'inbox' && id) { useTaskUi.getState().set({ picked: id, nyOpen: true }); nav.open?.('inbox'); return; }
   nav.open?.(type, id);
 }
@@ -135,7 +137,7 @@ function PopUp({ pop, data }: { pop: Pop; data: Snap }) {
     <div ref={card} className={`nt-pop ${kind.tone}`} role="status" onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => { if (!card.current?.contains(document.activeElement)) arm(); }} onFocus={() => clearTimeout(timer.current)}>
       <div className="nt-pop-head"><Av name={name} agent={from.agent} size="sm" /><span className="nt-pop-who"><b>{name}</b><small>{t`${[from.project, chat, kind.label].filter(Boolean).join(' · ')} · now`}</small></span>
         <button type="button" className="nt-pop-link" onClick={() => { dropPop(pop.id); void read(item.key).then(refresh); }}>{t`Mark read`}</button><button type="button" className="nt-pop-x" onClick={() => dropPop(pop.id)} aria-label={t`Dismiss`} title={t`Dismiss`}>×</button></div>
-      <button type="button" className="nt-pop-body" onClick={open}>{prefs.preview === false ? <em>{t`New message`}</em> : (item.kind === 'phone' ? `${noticeTitle(item)}. ${noticeBody(item)}` : String(item.body)).replace(/\*\*/g, '').replace(/\s+/g, ' ')}{more ? <span className="nt-more">{t`+${more} more`}</span> : null}</button>
+      <button type="button" className="nt-pop-body" onClick={open}>{prefs.preview === false ? <em>{t`New message`}</em> : (['phone', 'knock'].includes(item.kind) ? `${noticeTitle(item)}. ${noticeBody(item)}` : noticeBody(item)).replace(/\s+/g, ' ')}{more ? <span className="nt-more">{t`+${more} more`}</span> : null}</button>
       <div className="nt-pop-row">{canReply ? <form className="nt-reply" onSubmit={event => void reply(event)}><input type="text" placeholder={t`Reply…`} aria-label={t`Reply`} maxLength={4000} value={text} onChange={event => setText(event.target.value)} /><button type="submit" className="btn small primary">{t`Send`}</button></form> : null}<button type="button" className="btn small" onClick={open}>{t`Open`}</button></div>
       <i className="nt-life" aria-hidden="true" />
     </div>

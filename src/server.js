@@ -148,7 +148,7 @@ import { BackoffPoll } from './poll-backoff.js';
 import { FeatureFlags } from './feature-flags.js';
 import { officialBuild } from './build-info.js';
 import { feedbackSender } from './orbit-feedback.js';
-import { DoorCalls, accountSignIn, accountDatabase, unreached, accountFlags, accountMe, accountSigning, accountRevokeAll, keptToken, stillSignedIn, billingCheckout, billingOffer, billingOfferClose, billingPortal, billingPack, billingPackQuote, billingDetails, accountComputers, studyAddress, STUDY_SITE, ACCOUNT_API } from './rexdesk-account.js';
+import { DoorCalls, accountSignIn, accountDatabase, unreached, accountFlags, callAccountApi, accountMe, accountSigning, accountRevokeAll, keptToken, stillSignedIn, billingCheckout, billingOffer, billingOfferClose, billingPortal, billingPack, billingPackQuote, billingDetails, accountComputers, studyAddress, STUDY_SITE, ACCOUNT_API } from './rexdesk-account.js';
 import { AccountDoor, DOOR_CALLS, firstVisit, refusal, strange } from './account-door.js';
 import { READING, saidNo, Signing, SIGNING_CALLS } from './signing.js';
 import { DOOR_PROOF, JOIN_CALLS, JoinCalls } from './join-calls.js';
@@ -159,11 +159,13 @@ import { marketList, setToolOff, setItemTeam, setHookTeam, addTeamHook, removeTe
 import { devSkipSetup } from './dev-setup.js';
 import { allChatLinks, copiedLinks } from './chat-links.js';
 import { chatPage, chatSteps } from './chat-page.js';
+import { DeskAnswer } from './desk-answer.js';
 import { setBoardForAll } from './side-board.js';
 import { desksChanged, giftRoute } from './side-gifts.js';
 import { widgetRoute } from './widget-routes.js';
 import { News } from './news.js';
 import { newsRoute } from './news-routes.js';
+import { Shares, shareRoute } from './shares.js';
 import { livePageRoute } from './live-pages.js';
 
 const exec = promisify(execFile);
@@ -227,6 +229,7 @@ async function body(request, limit = 2 * 1024 * 1024) {
   const input = Buffer.concat(chunks).toString('utf8');
   try { return input ? JSON.parse(input) : {}; } catch { throw new Error('Request body must be JSON.'); }
 }
+const DESK_ONLY = new Set(['activity', 'run', 'token', 'usage']);
 // ?talk=1 is a page counted in messages (chat-page.js); without it the newest rows of any kind, as older windows ask.
 const doingFrom = url => ({ after: Number(url.searchParams.get('after')) || 0, list: url.searchParams.get('list') || '' });
 const chatRows = (store, runId, url) => {
@@ -335,9 +338,9 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
   const computer = computerFactory ? computerFactory() : new Computer({ directory: path.join(dataRoot, 'screens') });
   const awake = awakeFactory ? awakeFactory() : new Awake(dataDirectory ? { platform: 'none' } : {});
   const voice = voiceFactory ? voiceFactory() : new Voice(process.env.REX_VOICE_DIR || path.join(dataRoot, 'voice'));
-  const clients = new Set();
-  // A new event names its chat, so open pages refetch only that chat's messages. What an agent is doing now is no message: no chat is read for it.
-  const notify = change => { const data = change?.kind === 'event' && change.runId ? JSON.stringify({ runId: change.runId }) : change?.kind === 'babysit' ? '{"babysit":true}' : change?.kind === 'activity' ? '{"activity":true}' : '{}'; for (const client of clients) client.write(`event: change\ndata: ${data}\n\n`); };
+  const clients = new Set(), deskAnswer = new DeskAnswer();
+  // A new event names its chat, so open pages refetch only that chat's messages. What an agent is doing now and the record of a turn are no messages: no chat is read for them.
+  const notify = change => { const data = change?.kind === 'event' && change.runId ? JSON.stringify({ runId: change.runId }) : change?.kind === 'babysit' ? '{"babysit":true}' : DESK_ONLY.has(change?.kind) ? '{"activity":true}' : '{}'; for (const client of clients) client.write(`event: change\ndata: ${data}\n\n`); };
   let progressAt = 0;
   updates.onProgress = () => { if (Date.now() - progressAt > 500) { progressAt = Date.now(); notify(); } };
   let updateWhenIdle = false;
@@ -464,6 +467,8 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
     desk.net.token = () => session?.account?.token || store.cloud?.account?.saved?.token || ''; if (accountOptions.base) desk.net.base = accountOptions.base; if (accountOptions.fetcher) desk.net.fetcher = accountOptions.fetcher;
     desk.net.start();
     desk.a2aRelay = new A2aRelay(desk); desk.a2aRelay.start();
+    desk.shares = new Shares(desk, { may: () => Boolean(flagToken()) && featureFlags.values().share_pages === true, changed: () => notify(),
+      api: (method, pathname, data, options = {}) => callAccountApi(accountFetcher || fetch, accountApi || ACCOUNT_API, method, pathname, { token: flagToken(), body: data, ...options }) }).start();
     desk.question = new Question(desk);
     // A test never looks for the programs of the person who runs it.
     desk.outside = new Outside(desk, { programs: process.env.NODE_TEST_CONTEXT ? null : new Programs() }); new Tasks(desk.outside); signMarked(desk); signFixed(desk);
@@ -501,7 +506,7 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
     try { desk.specialists.ensureAvatars(store.nodeId); } catch (error) { store.event('', 'avatar-error', { message: error.message }); }
     desk.peers.onRemoteChange = () => { remoteAt = '-'; remoteOpen(); }; remoteOpen();
     if (!process.env.NODE_TEST_CONTEXT) desk.peers.start();
-    desk.mcpUrl = `${address}/mcp`; desk.reattachHosts(); desk.projectRules.watch(); void desk.findPullRequests();
+    desk.mcpUrl = `${address}/mcp`; desk.reattachHosts(); desk.projectRules.watch(); void desk.pulls.look();
     try { desk.splitJoinedReviews(); } catch (error) { store.event('', 'error', { message: `Splitting joined reviews: ${error.message}` }); }
     void desk.resumeInterrupted(); desk.reports.start(); desk.notifier.start(); void desk.fillEnglishNames(); desk.memory.ensure(); desk.rooms.cleanup(); desk.specialists.normalizeModels(); desk.specialists.ensureMain();
     if (!process.env.NODE_TEST_CONTEXT) {
@@ -1032,7 +1037,7 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
         throw new Error('Unknown action.');
       }
       if (url.pathname === '/api/about' && request.method === 'GET') return json(response, 200, await aboutRexDesk({ store, rooms: desk.rooms.list(), update: updates.status(), install: process.env.REX_DESK_EXE ? path.dirname(process.env.REX_DESK_EXE) : root, fresh: url.searchParams.has('fresh') }));
-      if (url.pathname === '/api/state') { const snapshot = desk.snapshot(); setImmediate(() => desk.chatsShown?.()); return jsonCached(response, request, 200, { ...snapshot, ...(response.rexRemote ? { elsewhere: true, ...relaySlim(snapshot, desk.peers?.self.name), mcpExpired: (snapshot.mcpExpired || []).map(item => ({ ...item, elsewhere: true })) } : {}), ...(response.rexRemote ? {} : { signing: signing.waiting(), computerAsks: lockCalls.waiting(), ...(lockFirst() ? { lockFirst: true } : {}) }), update: { ...updates.status(), whenIdle: Boolean(updateWhenIdle), busy: busyNow(store, response.rexRemote) }, cloudSync: session.cloud || null, flags: featureFlags.values(), news: news.stamp(), account: { id: deskId(), email: session.email, role: role() }, code: codeVersion(), build: encodeURIComponent(buildToken()), surveyStamp, ...(devSkipSetup() && !response.rexRemote ? { devSkipSetup: true } : {}) }); }
+      if (url.pathname === '/api/state') { const snapshot = desk.snapshot(); setImmediate(() => desk.chatsShown?.()); const answer = !response.rexRemote && request.headers['x-desk-parts'] ? whole => deskAnswer.answer(response, request, whole) : whole => jsonCached(response, request, 200, whole); return answer({ ...snapshot, ...(response.rexRemote ? { elsewhere: true, ...relaySlim(snapshot, desk.peers?.self.name), mcpExpired: (snapshot.mcpExpired || []).map(item => ({ ...item, elsewhere: true })) } : {}), ...(response.rexRemote ? {} : { signing: signing.waiting(), computerAsks: lockCalls.waiting(), ...(lockFirst() ? { lockFirst: true } : {}) }), update: { ...updates.status(), whenIdle: Boolean(updateWhenIdle), busy: busyNow(store, response.rexRemote) }, cloudSync: session.cloud || null, flags: featureFlags.values(), shares: desk.shares?.may() ? desk.shares.view() : null, news: news.stamp(), account: { id: deskId(), email: session.email, role: role() }, code: codeVersion(), build: encodeURIComponent(buildToken()), surveyStamp, ...(devSkipSetup() && !response.rexRemote ? { devSkipSetup: true } : {}) }); }
       if (['/api/database/turso-start', '/api/database/turso-finish', '/api/database/connect'].includes(url.pathname)) ownDatabaseOnly();
       if (url.pathname === '/api/database/turso-start' && request.method === 'POST') { tursoPending?.cancel(); tursoPending = await tursoSignIn(); return json(response, 200, { url: tursoPending.url }); }
       if (url.pathname === '/api/database/turso-finish' && request.method === 'POST') {
@@ -1593,6 +1598,7 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
       if (localMatch && !localMatch[2] && request.method === 'PUT') { const input = await body(request); return json(response, 200, desk.localTasks.update(decodeURIComponent(localMatch[1]), input, { by: 'you', force: Boolean(input.force) })); }
       if (localMatch && !localMatch[2] && request.method === 'DELETE') return json(response, 200, desk.localTasks.remove(decodeURIComponent(localMatch[1])));
       if (localMatch && localMatch[2] && request.method === 'POST') return json(response, 200, desk.localTasks.comment(decodeURIComponent(localMatch[1]), (await body(request)).text, { by: 'you' }));
+      if (url.pathname === '/api/pulls/look' && request.method === 'POST') { void desk.pulls.open(String((await body(request)).taskId || '')); return json(response, 200, { ok: true }); }
       const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
       if (taskMatch && request.method === 'GET') return json(response, 200, await desk.sources.taskDetail(decodeURIComponent(taskMatch[1]), { refresh: url.searchParams.has('refresh') }));
       if (taskMatch && request.method === 'POST') { const input = await body(request); return json(response, 200, desk.setDeskStatus(decodeURIComponent(taskMatch[1]), { status: input.deskStatus, note: input.deskNote, by: 'you' })); }
@@ -1744,6 +1750,7 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
       if (url.pathname === '/api/side-board' && request.method === 'PUT') return json(response, 200, setBoardForAll(store, await body(request)));
       if (url.pathname === '/api/side-gifts') return giftRoute(store, request, { url, json, body, response });
       if (url.pathname.startsWith('/api/pages/')) return livePageRoute(desk, request, response, { url, json, body, here: atThisComputer(request, response) });
+      if (/^\/api\/shares(\/|$)/.test(url.pathname)) return await shareRoute(desk.shares, request, response, { url, json, body, typed: typedHere(desk, request, response) });
       if (/^\/api\/news(\/|$)/.test(url.pathname)) return await newsRoute(news, request, response, { url, json, body, look: () => featureFlags.look(), pictures: ourPictures });
       if (url.pathname.startsWith('/api/widgets/')) return widgetRoute(desk, request, response, { url, json, body, typed: typedHere(desk, request, response) });
       const specialistMatch = url.pathname.match(/^\/api\/specialists\/([^/]+)(?:\/(rename|duplicate|assign|say|loop|move|follow|chat-pick|take-run|schedules|manager|always-on))?$/);
@@ -2083,7 +2090,7 @@ export async function createApp({ dataDirectory, port = defaultPort(), runnerFac
     void desk.schedules.tick().catch(error => store.event('', 'schedule-message-error', { message: error.message }, true));
     if (!process.env.NODE_TEST_CONTEXT && Date.now() - (desk.modelsAt || Date.now()) > 24 * 3600000) { desk.modelsAt = Date.now(); void desk.dailyModels().then(notify, () => {}); }
     void desk.cliUpdates.tick().then(ran => { if (ran) notify(); }, () => {});
-    if (++ticks % 8 === 0) void desk.findPullRequests();
+    if (++ticks % 8 === 0) void desk.pulls.look();
     if (ticks % 4 === 0) remoteOpen(); // Tailscale may start after Rex Desk
     if (ticks % 4 === 0) void desk.worktrees.scan().catch(() => {});
     if (ticks % 20 === 3) void sendSurvey();
@@ -2128,7 +2135,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   if (unsafeNode()) console.error(`Warning: ${nodeAdvice()} Rex Desk starts anyway.`);
   // A failing background job is logged, not fatal: Node would otherwise end the whole server and every agent's chat.
   process.on('unhandledRejection', error => console.error(`Unhandled: ${error?.stack || error}`));
-  const life = exitLog({ file: path.join(process.env.REX_DATA_DIR || path.join(root, '.local'), 'server-alive.json'), version: process.env.REX_DESK_VERSION || '' });
+  const notes = process.env.REX_DATA_DIR || path.join(root, '.local');
+  const life = exitLog({ file: path.join(notes, 'server-alive.json'), doings: path.join(notes, 'server-doings.log'), version: process.env.REX_DESK_VERSION || '' });
   prepareNetwork();
   // A program works in the folder of the one that starts it, unless told another. Windows moves no folder a program works in, so
   // a tool connection that stayed on for a moment kept the installer from replacing this one.

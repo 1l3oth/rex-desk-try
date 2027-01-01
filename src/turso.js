@@ -87,6 +87,7 @@ export class TursoSync {
   constructor(store, { clientFactory = createClient, retryMs = 30000, accountFetcher, accountApi, queue, locking } = {}) {
     this.store = store; this.clientFactory = clientFactory; this.retryMs = retryMs; this.state = 'local'; this.error = ''; this.ready = false;
     this.account = new AccountLink(store, { ...(accountFetcher ? { fetcher: accountFetcher } : {}), ...(accountApi ? { base: accountApi } : {}) });
+    this.account.onOver = () => this.signInEnded();
     this.connectionFile = path.join(store.directory, CONNECTION_FILE);
     this.marker = path.join(store.directory, 'turso.migrated');
     this.stopFile = path.join(store.directory, 'cloud.stopped');
@@ -700,10 +701,16 @@ export class TursoSync {
       if (over !== told) this.store.put('meta', 'cloud-database-over', { over });
       if (over && !told) this.onSpace?.('database', this.space);
       if (this.space?.paid && this.files.unpaid) { this.files.unpaid = false; void this.files.run?.(); }
+      if (share < 0.95 && this.store.get('meta', 'cloud-files-full')?.full) this.store.put('meta', 'cloud-files-full', { full: false });
       if (share < 1 && this.files.full) { this.files.full = false; void this.files.run?.(); }
       this.notify();
     } catch {}
     return this.space;
+  }
+  // A file did not fit any more. Said once, until there is room again.
+  filesFull() {
+    if (this.store.get('meta', 'cloud-files-full')?.full) return;
+    this.store.put('meta', 'cloud-files-full', { full: true }); this.onSpace?.('files', this.space);
   }
   fail(error) {
     if (FULL.test(String(error?.message || error))) { this.state = 'full'; this.error = 'Your cloud space is full. Everything stays on this computer, and the changes upload by themselves once there is room. Add space on rexdesk.app.'; this.notify(); return; }
@@ -719,6 +726,8 @@ export class TursoSync {
     if (!this.closed && !this.renewing && this.account.due?.(this.connection, { failing: true })) this.renewing = setTimeout(() => { this.renewing = null; void this.open(); }, 50);
     else if (!this.account.signedIn) { this.error = 'The cloud database no longer accepts its key. Your changes wait on this computer. Connect it again with a new key.'; this.notify(); }
   }
+  // The account ended the sign-in of this desk, and the key of the copy may have ended with it: it counts again once the cloud has taken it.
+  signInEnded() { if (this.ready && !this.closed) { this.ready = false; void this.open(); } }
   // A sign-in was ended here, and the keys of the copy may have ended with it: the next one is there before anything else is asked. Asked too soon, it waits the seconds the account wants.
   async renewKey() {
     const { account } = this; if (this.closed || !this.enabled || this.connection.url !== account.saved?.url) return;

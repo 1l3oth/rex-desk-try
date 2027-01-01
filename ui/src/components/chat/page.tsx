@@ -11,7 +11,7 @@ import { FINISHED, WORKING, answeredItems, attachmentText, mainRun, personalAgen
 import { useFollowEnd } from '../../lib/follow-end';
 import { trimmed } from '../../lib/chat-log';
 import { useHold, useNear } from '../../lib/older';
-import { chatQuery, dropMessage, freshen, loadOlder, loadSteps, olderLeft, onPartial, shortenChat, useSnapshot, type LivePart } from '../../lib/query';
+import { chatQuery, dropMessage, freshen, loadOlder, loadSteps, olderLeft, shortenChat, useSnapshot } from '../../lib/query';
 import { useFlag } from '../../lib/flags';
 import { markdown } from '../../lib/rich';
 import type { Agent, Run, Snapshot } from '../../lib/types';
@@ -21,7 +21,7 @@ import { quietError } from '../../lib/api';
 import { Composer, type Command } from './composer';
 import { ContextRing } from './context-ring';
 import { DecisionCard } from './decision';
-import { AgentId, Bubble, PinChat, RowView, toRows } from './items';
+import { AgentId, PinChat, RowView, toRows, type Row } from './items';
 import { useChatOptions, type OptionRun } from './options';
 import { PinFloat, pinChatKey } from './pins';
 import { SetupChecklist, showSetup } from './setup';
@@ -36,6 +36,8 @@ import { WhatItDoes } from '../../classic/side-activity';
 import { Terminal } from './activity';
 import { CloneStrip, cloneInfo } from './clones';
 import { BabysitPill, openBabysit, turnOff, useBabysit } from './babysit';
+import { LiveReply, useLiveReply } from './live-reply';
+import { LiveLine, RestLine } from './work';
 import { LiveWait } from './live-wait';
 import { keepCopy, readCopy } from '../../lib/last-desk';
 import { chatPath, placeAhead } from '../../lib/last-chat';
@@ -59,6 +61,15 @@ const words = (text: string) => spokenText(String(text || '').split(/\n*Attached
 const outboxes = new Map<string, Outgoing[]>();
 const initialsOf = (name: string) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase() || '?';
 
+const NO_STEPS: Step[] = [];
+type StepRow = Extract<Row, { kind: 'steps' }>;
+/** The steps the agent is on, and the rows above them. line counts on when it leaves them and begins others: then the first ones fold where they stand. */
+function useTail(rows: Row[], works: boolean) {
+  const last = rows.at(-1), tail = works && last?.kind === 'steps' ? last as StepRow : null, key = tail?.key || '', [was, setWas] = useState({ key: '', line: 0 });
+  if (was.key !== key) setWas({ key, line: was.line + (was.key ? 1 : 0) });
+  const shown = useMemo(() => tail ? rows.slice(0, -1) : rows, [rows, tail]);
+  return { tail, shown, line: was.line };
+}
 const inAppOf = (run: Run) => { const app = (run as { inApp?: { url?: string; error?: string } }).inApp; return app && !app.error ? app : null; };
 
 export function ChatPage({ runId }: { runId?: string }) {
@@ -122,16 +133,11 @@ function Chat({ snap, run }: { snap: Snapshot; run: Run }) {
   const waiting = useMemo(() => stillSending(outbox, events, cut), [outbox, events, cut]);
   useEffect(() => { outboxes.set(run.id, waiting); }, [run.id, waiting]);
 
-  // The reply as it is written; it leaves when the saved message lands, or 4 s after it ends.
-  const [partial, setPartial] = useState<{ text: string; doneAt: number; eventId: string }>({ text: '', doneAt: 0, eventId: '' });
-  useEffect(() => onPartial((data: LivePart) => {
-    if (data.tool || data.voiceOnly || data.runId !== run.id) return;
-    setPartial(current => data.done ? (current.text ? { text: String(data.text || current.text), doneAt: Date.now(), eventId: String(data.eventId || '') } : current) : { text: String(data.text || ''), doneAt: 0, eventId: '' });
-  }), [run.id]);
-  const saved = partial.eventId && events.some(event => event.uid === partial.eventId);
-  useEffect(() => { if (!partial.doneAt) return; const timer = setTimeout(() => setPartial({ text: '', doneAt: 0, eventId: '' }), 4000); return () => clearTimeout(timer); }, [partial.doneAt]);
-  const savedText = partial.text.trim() && !saved && events.some(event => ['agent-text', 'message'].includes(event.kind) && String(event.text || event.message || '').trim() === partial.text.trim());
-  const liveText = partial.text.trim() && !saved && !savedText ? partial.text : '';
+  const { reply, writes } = useLiveReply(run.id, events);
+  // While it works the last steps stand in the light line at the end of the chat; when it ends they stay as one quiet line of their own.
+  const works = live && !writes && Boolean(held || !messages.isPending) && !messages.isError, { tail, shown, line } = useTail(rows, works);
+  const turnBegan = String((run as { turnStartedAt?: string }).turnStartedAt || rows.flatMap(row => row.kind === 'item' && row.item.role === 'human' ? [row.item.at] : []).at(-1) || '');
+  const rests = run.state === 'queued' ? t('Queued') : nowText({ wait: (run as { waitingOn?: string }).waitingOn });
 
   const refresh = useCallback(() => Promise.all([freshen(client, ['state']), freshen(client, ['messages', run.id])]), [client, run.id]);
 
@@ -249,7 +255,7 @@ ${t('The agent starts fresh and keeps a summary. Messages stay on screen.')}`, t
           {older ? <div ref={olderMark} className="load-earlier"><button type="button" className="btn small quiet" onClick={() => void near.run()}>{near.busy ? t('Loading…') : t('Load earlier messages')}</button></div> : null}
           {loading ? <LiveWait plan={planOf(headTask, book)} doing={live && activity?.verb ? nowText(activity) : ''} idle={doing ? nowText(doing) : ''} parentId={clone?.parent?.id} cloneId={clone ? agent?.id : undefined} /> : messages.isError && quietError(messages.error) ? <Waiting error={messages.error} retry={() => void messages.refetch({ cancelRefetch: false })} /> : messages.isError && !events.length ? <ErrorView error={messages.error} reset={() => void messages.refetch()} />
             : !rows.length && !waiting.length && !live && run.state !== 'queued' ? <div className="empty"><h2>{title}</h2><p>{t('Nothing recorded yet.')}</p></div> : null}
-          {rows.map(row => <RowView key={row.key} row={row} agentName={typingName} live={live} provider={run.provider} onUnsend={rowUnsend} onSteps={rowSteps} onShowEarlier={rowEarlier} onTerm={rowTerm} onSignIn={rowSignIn} />)}
+          {shown.map(row => <RowView key={row.key} row={row} agentName={typingName} live={live} provider={run.provider} onUnsend={rowUnsend} onSteps={rowSteps} onShowEarlier={rowEarlier} onTerm={rowTerm} onSignIn={rowSignIn} />)}
           {hasEarlier && !rows.some(row => row.kind === 'item' && row.item.role === 'cleared') ? <div className="cleared"><span /><button type="button" className="btn small quiet" onClick={() => setShowEarlier(true)}>{t('Show earlier messages')}</button></div> : null}
           {waiting.map(item => {
             const old = Date.now() - Date.parse(item.at) > 20000, local = !run.remote, off = agent?.status?.state === 'offline';
@@ -259,10 +265,11 @@ ${t('The agent starts fresh and keeps a summary. Messages stay on screen.')}`, t
             return <div key={item.at} className={`msg mine sending${local && old ? ' stuck' : ''}`}><div className="avatar" /><div className="bubble"><div className="md"><span className="md-in" dangerouslySetInnerHTML={{ __html: markdown(words(item.text)) }} /></div><div className="send-state">{local && old ? null : <span className="spin" aria-hidden="true" />}{state}</div></div></div>;
           })}
           {pending.map(item => <div key={item.id} className="msg qfloat"><div className="avatar">{initialsOf(typingName)}</div><DecisionCard item={item} runTitle={((snap.tasks || []).find(task => task.id === (run as any).taskId) as any)?.titleEn as string || run.title || (run as any).branch || t`Run ${String(run.id).slice(0, 8)}`} note={item === pending.find(other => other.babysit?.learn) ? t('Your answers here become rules, so I can answer your agents the way you would.') : ''} onDone={() => void refresh()} /></div>)}
-          {live || liveText || loading || waiting.length || pending.length ? null : run.main ? <HabitOffer /> : agent ? <AgentHabit agent={agent} events={events} /> : null}
+          {live || writes || loading || waiting.length || pending.length ? null : run.main ? <HabitOffer /> : agent ? <AgentHabit agent={agent} events={events} /> : null}
           <SplitCard run={run} />
-          {liveText ? <Bubble name={typingName} html={markdown(liveText)} /> : live && !loading && !messages.isError ? <div className="msg" aria-live="polite" aria-label={t`${typingName} is typing`}><div className="avatar">{initialsOf(typingName)}</div><div className="bubble typing"><span className="dots"><i /><i /><i /></span><span className="cap">{run.state === 'starting' ? t('Preparing…') : nowText((run as any).activity?.verb ? (run as any).activity : { verb: 'Thinking' })}</span></div></div>
-            : !loading && ((run as any).waitingOn || run.state === 'queued') ? <div className="msg" aria-live="polite"><div className="avatar">{initialsOf(typingName)}</div><div className="bubble typing"><span className="cap">{run.state === 'queued' ? t('Queued') : nowText({ wait: (run as any).waitingOn })}</span></div></div> : null}
+          {writes ? <LiveReply reply={reply} name={typingName} /> : null}
+          {works ? <LiveLine key={`line ${line}`} runId={run.id} steps={tail?.steps || NO_STEPS} act={activity} says={run.state === 'starting' ? t('Preparing…') : ''} since={turnBegan} onTerm={rowTerm} onSteps={rowSteps} />
+            : !writes && !live && !loading && rests ? <RestLine words={rests} /> : null}
         </div>
       </Stage>
       {voice && voiceMode.on ? <VoiceMode chatKey={run.id} runId={run.id} agentWriting={live} onSend={async text => { await send(text, [], true); }} onExit={() => voiceMode.toggle(true)} /> : null}
