@@ -1,0 +1,218 @@
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { endProcessTree } from './runners.js';
+import { ownPlace } from './versions.js';
+
+const HOST_SCRIPT = fileURLToPath(new URL('./agent-host.js', import.meta.url));
+// A file that only cannot be read right now is not missing.
+export const goneOf = files => files.filter(file => { try { const info = statSync(file); return !info.isFile() || !info.size; } catch (error) { return ['ENOENT', 'ENOTDIR'].includes(error.code); } });
+// Every file of ours that is started as a program of its own: what a protection program looks at first. A test keeps this list whole.
+export const OWN_PROGRAMS = ['src/server.js', 'src/agent-host.js', 'src/stdio.js', 'src/storage-worker.js', 'src/terminal-host.js', 'src/ai-usage/child.js', 'src/outside/read-tools.js', 'scripts/electron-isolation.cjs', 'skills/rex-code-explainer/scripts/render.mjs', ...(process.platform === 'win32' ? ['scripts/computer-windows.ps1', 'scripts/start-flow-tomcat.ps1'] : [])];
+export function installedGone(appRoot = path.resolve(path.dirname(HOST_SCRIPT), '..')) { return goneOf(OWN_PROGRAMS.map(name => path.join(appRoot, ...name.split('/')))); }
+// The connection to Rex Desk that Codex and Gemini start themselves: without it their turn ends in an error of theirs.
+const CONNECTS = { codex: ['stdio.js', 'outside/read-tools.js'], gemini: ['stdio.js'] };
+export const missingText = file => `Rex Desk cannot start the agent: the file ${file} is missing. A protection program (antivirus) may have removed it. Allow Rex Desk in that program, then install Rex Desk again. Your chats are kept.`;
+const startText = (error, file) => `Rex Desk could not start the agent (${error.code || error.message}). A protection program (antivirus) may be holding back ${file}. Allow Rex Desk in that program.`;
+// Each version lies in a folder that no update touches, so an agent goes on through one.
+const LASTS = Boolean(ownPlace());
+// Certain that no program began with the message, so it can be given again.
+const unread = text => Object.assign(new Error(text), { unread: true });
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+const gone = file => { try { if (file) unlinkSync(file); } catch { /* it was not there */ } };
+// What a program is started with. It deletes that file before it does anything else.
+const specOf = state => state?.journal?.endsWith('.jsonl') ? state.journal.replace(/\.jsonl$/, '.spec.json') : '';
+// The message no program ever took. While its file is there, nobody has begun with it.
+export function untaken(state) {
+  const read = file => { try { const kept = JSON.parse(readFileSync(file, 'utf8')); return String(kept.said ?? kept.prompt ?? ''); } catch { return ''; } };
+  if (!state || state.offset) return '';
+  return (state.message && read(state.message)) || (specOf(state) && !existsSync(state.stateFile) ? read(specOf(state)) : '');
+}
+// What a program had and its AI never read, when that program ended without a word. After a stop only what the AI was not given.
+export const unreadOf = (held, stopped = false) => (held || []).filter(item => !(stopped && item.given));
+// For a program that has ended: nothing of it is read any more.
+export const forgetUntaken = state => { for (const file of [state?.message, specOf(state), state?.journal, state?.stateFile]) gone(file); };
+const PLAIN = ['run', 'cwd', 'projectDirectory', 'token', 'sourcePath', 'mcpUrl', 'model', 'agentEnv', 'javaEnv', 'artifactDirectory', 'uploadsDirectory', 'extraMcp', 'remote', 'guard', 'gateway', 'mcpOff', 'teamHooks', 'smallCopy'];
+
+export class HostRunner {
+  constructor(options, { directory, onState, spawner = spawn, node = process.execPath, pollMs = 250, sdkModule = '', script = HOST_SCRIPT }) {
+    Object.assign(this, { options, directory, onState, spawner, node, script, pollMs, sdkModule, state: null, stopped: false, detached: false });
+  }
+  save(patch) { this.state = { ...this.state, ...patch }; this.onState?.(this.state); }
+  // said: what to send again when no program took it, where that is not the whole prompt.
+  async start(prompt, { said } = {}) {
+    if (this.detached || (this.ready && await this.useReady(prompt))) return this.follow();
+    const old = this.state;
+    if (this.stopped) { forgetUntaken(old); throw new Error('Run stopped.'); }
+    this.launch({ prompt, said }); forgetUntaken(old);
+    return this.follow();
+  }
+  // Starts the program without a message. It ends by itself after limitMs, when the computer slept, or when Rex Desk is gone.
+  prepare({ limitMs, serverPid }) { this.launch({ ready: { limitMs, serverPid } }); return this.state; }
+  readyAt() { try { return JSON.parse(readFileSync(this.state.stateFile, 'utf8')).ready || 0; } catch { return 0; } }
+  async useReady(prompt) {
+    const ready = this.ready; this.ready = null;
+    const id = randomBytes(12).toString('hex'), options = this.plain(), { message } = ready.state;
+    // On the disk before anything else: should Rex Desk end before the call arrives, the program or the next Rex Desk finds it there.
+    let kept = false;
+    try { writeFileSync(`${message}.new`, JSON.stringify({ id, prompt, options: { run: options.run } }), { mode: 0o600 }); renameSync(`${message}.new`, message); kept = true; } catch { /* the old way then: a program of its own */ }
+    ready.begin(); this.save({ ...ready.state, offset: 0, asks: [] });
+    for (let attempt = kept ? 0 : 2; attempt < 2; attempt++) {
+      try { await this.post('/go', { id, prompt, options }); if (!this.detached) ready.used(); return true; }
+      catch (error) { if (!/timeout|aborted/i.test(String(error?.name || '') + error?.message)) break; }
+    }
+    // Rex Desk is closing: the next one goes on from what is written down.
+    if (this.detached) return true;
+    // Ended for certain before another one starts: one message never runs twice.
+    await endProcessTree(Number(ready.state.pid)); if (this.detached) return true;
+    ready.failed();
+    return false;
+  }
+  plain() { return Object.fromEntries(PLAIN.filter(name => this.options[name] !== undefined).map(name => [name, this.options[name]])); }
+  gone() { return goneOf([this.node, this.script, ...(CONNECTS[this.options.run.provider] || []).map(name => path.join(path.dirname(this.script), name))]); }
+  launch(what) {
+    const [missing] = this.gone(); if (missing) throw unread(missingText(missing));
+    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    const runId = this.options.run.id, stamp = Date.now(), base = path.join(this.directory, `${runId}-${stamp}`);
+    const key = randomBytes(24).toString('base64url'), journal = `${base}.jsonl`, stateFile = `${base}.state.json`, specFile = `${base}.spec.json`;
+    const message = what.ready ? `${base}.message.json` : '';
+    writeFileSync(journal, '', { mode: 0o600 });
+    const options = this.plain();
+    writeFileSync(specFile, JSON.stringify({ key, journal, stateFile, message, ...what, options, ...(this.sdkModule ? { sdkModule: this.sdkModule } : {}) }), { mode: 0o600 });
+    Object.assign(this, { specFile, startError: null, heard: false });
+    const failed = error => { if (this.specFile !== specFile) return; gone(specFile); this.startError = error; };
+    let child = null;
+    // Without a listener a program that is not there ends all of Rex Desk.
+    try { child = this.spawner(this.node, [this.script, specFile], { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.dirname(this.script) }); child.on?.('error', error => { if (!child.pid) failed(error); }); } catch (error) { failed(error); }
+    child?.unref?.();
+    this.save({ pid: child?.pid, port: 0, key, journal, stateFile, offset: 0, asks: [], letters: true, reads: true, ...(message ? { message } : {}), outside: LASTS || undefined });
+  }
+  attach(state) {
+    // A program of an older version (no letters) does not know a message it gets twice.
+    this.state = { asks: [], ...state, sending: state.letters ? state.sending || [] : [] };
+    for (const open of this.state.asks) if (!open.answer) this.answer(open.id, open.request);
+    return this.follow();
+  }
+  async port() {
+    if (this.state.port) return this.state.port;
+    for (let attempt = 0; attempt < 80 && !this.state.port; attempt++) {
+      try { const found = JSON.parse(readFileSync(this.state.stateFile, 'utf8')); if (found.port) this.save({ port: found.port }); } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
+    return this.state.port;
+  }
+  async post(route, data, { wait = true } = {}) {
+    if (!wait && !this.state.port) { try { this.state = { ...this.state, port: JSON.parse(readFileSync(this.state.stateFile, 'utf8')).port }; } catch { /* not up yet */ } }
+    const port = wait ? await this.port() : this.state.port; if (!port) throw new Error('The agent process is not answering.');
+    const response = await fetch(`http://127.0.0.1:${port}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-host-key': this.state.key }, body: JSON.stringify(data || {}), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw Object.assign(new Error((await response.json().catch(() => ({}))).error || `The agent process answered ${response.status}.`), { status: response.status });
+  }
+  answer(id, request) {
+    void Promise.resolve(this.options.ask(request)).then(answer => {
+      if (this.over) return;
+      this.save({ asks: (this.state.asks || []).map(item => item.id === id ? { ...item, answer } : item) });
+      this.deliver();
+    }).catch(() => {});
+  }
+  // Answers and messages stay in the state until the program has them. What fails here is tried again by follow(), also after a restart.
+  deliver() {
+    if (this.over || this.detached) return;
+    this.delivering ||= this.deliverAll().catch(() => {}).finally(() => { this.delivering = null; });
+  }
+  async deliverAll() {
+    while (!this.over && !this.detached) {
+      const ask = (this.state.asks || []).find(item => item.answer), letter = this.state.sending?.[0];
+      if (!ask && !letter) return;
+      try { await (ask ? this.post('/answer', { id: ask.id, answer: ask.answer }) : this.post('/inbox', letter)); }
+      catch (error) {
+        if (ask) { if (error.message !== 'No such question.') return; }
+        else if (!this.state.letters && /timeout|aborted/i.test(`${error.name} ${error.message}`)) { this.letterGone(letter.id); continue; }
+        else return;
+      }
+      if (ask) this.save({ asks: this.state.asks.filter(item => item.id !== ask.id) }); else this.letterTaken(letter.id);
+    }
+  }
+  // reads: this program says when the AI has read a message. Until then it is held here too, for a program that ends without a word.
+  held(change) { if (this.state.held?.length) this.save({ held: change(this.state.held) }); }
+  letterGone(id) {
+    const letter = this.state.sending?.find(item => item.id === id);
+    if (letter) this.save({ sending: this.state.sending.filter(item => item !== letter) });
+    return letter;
+  }
+  // Each one goes to the front of the line, so the newest goes first. What never arrived was written after what the program had.
+  giveBack(had = []) {
+    const letters = this.state.sending || []; if (letters.length) this.save({ sending: [] });
+    for (const item of [...had, ...letters].reverse()) this.options.requeue?.(item.text, item.handover ?? null);
+  }
+  letterTaken(id) {
+    const letter = this.state.sending?.find(item => item.id === id); if (!letter) return;
+    this.save({ sending: this.state.sending.filter(item => item !== letter), ...(this.state.reads ? { held: [...(this.state.held || []), letter] } : {}) });
+    if (letter.handover) this.options.event?.('handover-delivered', { handover: letter.handover });
+  }
+  follow() {
+    return new Promise((resolve, reject) => {
+      let quiet = 0, inboxAt = 0, seen = 0;
+      this.over = false;
+      const finish = (fn, value, died = false) => {
+        clearInterval(this.timer); this.timer = null; this.over = true;
+        void Promise.resolve(this.delivering).then(() => {
+          // The journal is read to its end: what it does not call taken never reached the program.
+          const held = died ? unreadOf(this.state.held, this.stopped) : []; this.held(() => []); this.giveBack(held);
+        }).catch(() => {}).then(() => { this.cleanup(); fn(value); });
+      };
+      const handOver = (text, handover) => this.save({ sending: [...(this.state.sending || []), { id: randomBytes(12).toString('hex'), text, handover }] });
+      const read = () => {
+        if (this.detached) { clearInterval(this.timer); return; }
+        try {
+          if (this.startError) { const error = this.startError; this.startError = null; return finish(reject, unread(startText(error, this.node))); }
+          if (Date.now() - inboxAt > 1000) { inboxAt = Date.now(); const got = this.options.inbox?.({ withId: true }), news = typeof got === 'string' ? got : got?.text || '', handover = typeof got === 'string' ? null : got?.handover ?? null; if (news) handOver(news, handover); this.deliver(); }
+          const size = existsSync(this.state.journal) ? statSync(this.state.journal).size : 0;
+          // Only new bytes are news: a half written line stays behind the offset, also when nobody is left to end it.
+          if (size > this.state.offset && size !== seen) {
+            const fd = openSync(this.state.journal, 'r'), chunk = Buffer.alloc(size - this.state.offset);
+            try { seen = this.state.offset + readSync(fd, chunk, 0, chunk.length, this.state.offset); } finally { closeSync(fd); }
+            // Only whole lines, counted in bytes: the last one may still be half written, even in the middle of a letter.
+            const end = chunk.lastIndexOf(10) + 1, offset = this.state.offset + end; quiet = 0;
+            for (const line of chunk.toString('utf8', 0, end).split('\n')) {
+              if (!line.trim()) continue;
+              const entry = JSON.parse(line);
+              const lost = entry.type === 'error' && entry.missing ? /'([^']+)'/.exec(entry.message)?.[1] || 'of Rex Desk' : '';
+              if (!['unread', 'taken', 'given', 'read', 'error'].includes(entry.type)) this.heard = true;
+              if (entry.type === 'taken') this.letterTaken(entry.id);
+              else if (entry.type === 'event') this.options.event(entry.kind, entry.data);
+              else if (entry.type === 'given') this.held(list => list.map(item => entry.ids.includes(item.id) ? { ...item, given: true } : item));
+              else if (entry.type === 'read') this.held(list => list.filter(item => !entry.ids.includes(item.id)));
+              else if (entry.type === 'unread') { this.held(() => []); this.giveBack(Array.isArray(entry.items) ? entry.items : [{ text: entry.text }]); }
+              else if (entry.type === 'ask' && !(this.state.asks || []).some(item => item.id === entry.id)) { this.save({ asks: [...(this.state.asks || []), { id: entry.id, request: entry.request }] }); this.answer(entry.id, entry.request); }
+              else if (entry.type === 'done') { this.save({ offset }); return finish(resolve, { status: 'completed' }); }
+              else if (entry.type === 'error') { this.save({ offset }); return finish(reject, lost && !this.heard ? unread(missingText(lost)) : new Error(lost ? missingText(lost) : entry.message)); }
+            }
+            this.save({ offset });
+          } else if (++quiet * this.pollMs > 3000 && this.state.pid && !alive(this.state.pid)) {
+            // It writes its state file before anything else, so without one the message was never begun.
+            const never = !size && !this.state.offset && !this.state.port && !existsSync(this.state.stateFile);
+            return finish(reject, never ? unread('The agent could not start: its program ended at once. A protection program (antivirus) may have stopped it.') : new Error('The agent process ended without finishing its reply.'), true);
+          }
+        } catch (error) { finish(reject, error); }
+      };
+      this.timer = setInterval(read, this.pollMs); read();
+    });
+  }
+  cleanup() { for (const file of [this.specFile, this.state?.journal, this.state?.stateFile, this.state?.message]) gone(file); }
+  async interrupt() {
+    this.stopped = true; gone(this.state?.message);
+    const asked = await this.post('/stop').then(() => true, () => false), pid = Number(this.state?.pid);
+    if (!pid) return;
+    const end = () => {
+      if (!alive(pid)) return;
+      if (process.platform === 'win32') spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+      else { try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} } }
+    };
+    if (asked) setTimeout(end, 15000).unref(); else end();
+  }
+  detach() { this.detached = true; clearInterval(this.timer); this.timer = null; }
+  close() {}
+}
+export const hostAlive = alive;
