@@ -1,0 +1,135 @@
+name: Own program, a try on Windows
+# Test copy only: builds the Windows installer without a signature, installs it on this machine and tries the app's own program.
+# "rust" says early whether the program compiles and its own tests pass. "app" does the whole way of a user.
+on:
+  push:
+    branches: ['own-program*']
+permissions:
+  contents: read
+concurrency:
+  group: own-program-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          cache-on-failure: true
+      - name: cargo test
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          mkdir -p payload && [ -n "$(ls -A payload)" ] || echo x > payload/x.txt
+          cargo test --no-fail-fast 2>&1 | tee ../../rust.txt
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust
+          path: rust.txt
+          retention-days: 5
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - name: Set the version
+        shell: bash
+        run: node desktop/version.mjs "0.1.10"
+      - name: Build the installer
+        working-directory: desktop
+        env:
+          REX_OFFICIAL_BUILD: ''
+        run: npm run build -- --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+      - name: Install it like a user
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { throw 'the installer did not end within five minutes' }
+          "installer ended with $($p.ExitCode)"
+          $exe = Join-Path $env:LOCALAPPDATA 'Rex Desk\rex-desk.exe'
+          if (-not (Test-Path $exe)) { throw 'rex-desk.exe is not there' }
+          Get-Process rex-desk, node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:LOCALAPPDATA\Rex Desk\*" } | Stop-Process -Force
+          "$((Get-ChildItem (Split-Path $exe) -Recurse -File).Count) files installed"
+      - name: Try the own program
+        shell: pwsh
+        run: node try/try-own-program.mjs . (Join-Path $env:LOCALAPPDATA 'Rex Desk\rex-desk.exe') out
+      - name: Logs of the app
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "$env:APPDATA\Rex Desk\*.log" out -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\Rex Desk\*.log" out -ErrorAction SilentlyContinue
+          Get-ChildItem out | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: out
+          retention-days: 5
+  # The version people have now, then its update to this one, then this one alone: what starts and what is written, side by side.
+  compare:
+    needs: app
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: built
+      - name: Before, update, after
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force out | Out-Null
+          $live = Invoke-RestMethod "https://downloads.rexdesk.dev/stable/latest-windows.json?nc=$(Get-Random)"
+          $file = $live.platforms.'win32-x64'; $old = Join-Path $env:RUNNER_TEMP 'old-setup.exe'
+          Invoke-WebRequest $file.url -OutFile $old
+          if ((Get-FileHash $old -Algorithm SHA256).Hash.ToLower() -ne $file.sha256) { throw 'the old installer does not match its checksum' }
+          $p = Start-Process $old -ArgumentList '/S' -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { throw 'the old installer did not end within five minutes' }
+          $new = (Get-ChildItem built -Filter '*-setup.exe' | Select-Object -First 1).FullName
+          function Show-Folder([string]$when) { "$when`: $((Get-ChildItem "$env:LOCALAPPDATA\Rex Desk" -Recurse -File | Measure-Object).Count) files in the installed folder, $((Get-ChildItem "$env:APPDATA\Rex Desk" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count) in the data folder" | Tee-Object -Append out/folders.txt }
+          Show-Folder "installed $($live.version)"
+          ./scripts/watch-installed.ps1 -Out out/before-and-update -Minutes 8 -Update $new
+          Show-Folder 'after the update'
+          Start-Sleep -Seconds 60
+          ./scripts/watch-installed.ps1 -Out out/after -Minutes 8
+          Show-Folder 'eight minutes later'
+      - name: Logs of the app
+        if: always()
+        shell: pwsh
+        run: Copy-Item "$env:APPDATA\Rex Desk\*.log", "$env:LOCALAPPDATA\Rex Desk\*.log" out -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compare
+          path: out
+          retention-days: 5
