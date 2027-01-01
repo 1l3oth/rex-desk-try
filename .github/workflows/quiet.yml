@@ -1,0 +1,20 @@
+name: Which pieces cost a surface
+on: { push: { branches: ['window-quiet*'] } }
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build:ui
+      - run: npx playwright install chromium
+      - shell: bash
+        run: |
+          export TEMP="$(cygpath -w "$RUNNER_TEMP")"; mkdir -p out
+          for k in midnight; do SHOT=out/$k.png node try/measure.mjs out/$k.json 2 $k parts > out/$k-parts.txt 2>&1; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: out, path: out, retention-days: 3 }
