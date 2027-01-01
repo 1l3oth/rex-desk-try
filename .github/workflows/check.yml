@@ -1,0 +1,24 @@
+name: Checks of the quieter window
+on: { push: { branches: ['window-quiet*'] } }
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - shell: bash
+        run: |
+          mkdir -p out; set +e
+          npm run check:ui > out/types.txt 2>&1; echo "types $?" | tee out/sum.txt
+          npm run lint -- $(cat try/files.txt) > out/eslint.txt 2>&1; echo "eslint $?" | tee -a out/sum.txt
+          npm run build:ui > out/build.txt 2>&1; echo "build $?" | tee -a out/sum.txt
+          npx playwright install chromium > /dev/null 2>&1
+          export TEMP="$(cygpath -w "$RUNNER_TEMP")"
+          NODE_TEST_CONTEXT=child-v8 node --import ./test/setup-tmp.js try/debug.mjs > out/debug.txt 2>&1
+          npm run test:one -- $(cat try/tests.txt) > out/tests.txt 2>&1; echo "tests $?" | tee -a out/sum.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: checks, path: out, retention-days: 3 }
