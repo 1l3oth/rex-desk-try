@@ -1,0 +1,135 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { randomUUID, createHash } from 'node:crypto';
+import os from 'node:os';
+import { workFolder } from './work-folder.js';
+import path from 'node:path';
+import { git as runGit, slug } from './processes.js';
+
+const PROTECTED = /^(master|main|develop|trunk|release\/.+|global\/.+)$/i;
+export const BUNDLE_LIMIT = 15 * 1024 * 1024;
+const same = (left, right) => Boolean(left && right) && path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
+
+export async function saveWork({ worktree = '', project = '', agentName = 'The agent', to = 'the other computer', ownFiles = [] } = {}, git = runGit) {
+  const own = worktree && existsSync(worktree) && !same(worktree, project) ? worktree : '';
+  if (!own) return saveShared({ project, agentName, to, ownFiles }, git);
+  const branch = await git(own, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const dirty = Boolean(await git(own, ['status', '--porcelain']));
+  if (dirty && (branch === 'HEAD' || PROTECTED.test(branch))) throw new Error(`${agentName}'s worktree is on ${branch === 'HEAD' ? 'no branch' : branch}, where work is never committed, so its unsaved changes stayed. Put them on a branch of its own first.`);
+  if (branch === 'HEAD' || PROTECTED.test(branch)) return { nothing: true, worktree: own };
+  let committed = '';
+  if (dirty) {
+    await git(own, ['add', '-A']);
+    await git(own, ['commit', '-m', `WIP: ${agentName} moves to ${to} (saved by Rex Desk)`]);
+    committed = await git(own, ['rev-parse', 'HEAD']);
+  }
+  return { ...await pack(own, branch, agentName, git), committed, worktree: own };
+}
+
+async function saveShared({ project, agentName, to, ownFiles }, git) {
+  if (!project || !existsSync(project)) return { nothing: true };
+  const list = async args => (await git(project, args).catch(() => '')).split(String.fromCharCode(0)).filter(Boolean);
+  let base = '';
+  for (const main of ['origin/HEAD', 'origin/master', 'origin/main']) { base = await git(project, ['merge-base', 'HEAD', main]).catch(() => ''); if (base) break; }
+  base ||= 'HEAD';
+  const changed = [...new Set([...await list(['diff', '--name-only', '--no-renames', '-z', base]), ...await list(['ls-files', '--others', '--exclude-standard', '-z'])])];
+  if (!changed.length) return { nothing: true };
+  const key = file => path.resolve(project, file).toLowerCase();
+  const mine = new Map(ownFiles.filter(item => item && typeof item === 'object' && item.file).map(item => [key(String(item.file)), String(item.sha || '')]));
+  const branch = `rex-handover/${slug(agentName, 40)}`, index = path.join(os.tmpdir(), `rex-handover-${randomUUID()}.index`), env = { GIT_INDEX_FILE: index };
+  const temp = path.join(os.tmpdir(), `rex-handover-${randomUUID()}.blob`);
+  try {
+    await git(project, ['read-tree', base], { env });
+    const files = [], mixed = [];
+    for (const file of changed) {
+      if (!mine.has(key(file))) continue;
+      let bytes = null; try { bytes = readFileSync(path.resolve(project, file)); } catch {}
+      if (!bytes || !mine.get(key(file)) || createHash('sha256').update(bytes).digest('hex') !== mine.get(key(file))) { mixed.push(file); continue; }
+      writeFileSync(temp, bytes);
+      const blob = await git(project, ['hash-object', '-w', `--path=${file}`, temp]);
+      const mode = (await git(project, ['ls-tree', base, '--', file]).catch(() => '')).split(' ')[0] === '100755' ? '100755' : '100644';
+      await git(project, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${file}`], { env });
+      files.push(file);
+    }
+    const others = changed.length - files.length, named = mixed.length ? { mixed } : {};
+    if (!files.length) return { nothing: true, others, ...named };
+    const tree = await git(project, ['write-tree'], { env });
+    const who = await git(project, ['config', 'user.email']).catch(() => '') ? {} : { GIT_AUTHOR_NAME: 'Rex Desk', GIT_AUTHOR_EMAIL: 'desk@rexdesk.invalid', GIT_COMMITTER_NAME: 'Rex Desk', GIT_COMMITTER_EMAIL: 'desk@rexdesk.invalid' };
+    const committed = await git(project, ['commit-tree', tree, '-p', base, '-m', `WIP: ${agentName} moves to ${to} (saved by Rex Desk, its own ${files.length === 1 ? 'file' : 'files'} only)`], { env: who });
+    await git(project, ['update-ref', `refs/heads/${branch}`, committed]);
+    return { ...await pack(project, branch, agentName, git), committed, files, others, ...named };
+  } finally { rmSync(index, { force: true }); rmSync(temp, { force: true }); }
+}
+
+async function pack(cwd, branch, agentName, git) {
+  const own = cwd, ref = `refs/heads/${branch}`;
+  const head = await git(own, ['rev-parse', ref]);
+  let base = '';
+  for (const main of ['origin/HEAD', 'origin/master', 'origin/main']) { try { base = await git(own, ['merge-base', ref, main]); if (base) break; } catch {} }
+  if (base === head) return { branch, head, bundle: '' };
+  const file = path.join(os.tmpdir(), `rex-handover-${randomUUID()}.bundle`);
+  try {
+    await git(own, ['bundle', 'create', file, base ? `${base}..${branch}` : branch]);
+    const bytes = readFileSync(file);
+    if (bytes.length > BUNDLE_LIMIT) throw new Error(`${agentName}'s branch ${branch} is ${Math.round(bytes.length / 1048576)} MB to carry over, more than ${BUNDLE_LIMIT / 1048576} MB, so it stayed. Push it, then move the agent.`);
+    return { branch, head, base, bundle: bytes.toString('base64') };
+  } finally { rmSync(file, { force: true }); }
+}
+
+export async function pickUp({ project, branch, head = '', bundle = '', directory }, git = runGit) {
+  if (!branch) return {};
+  if (!project || !existsSync(project)) throw new Error('The project is not on this computer, so the work could not be picked up.');
+  let source = head;
+  if (bundle) {
+    const file = path.join(os.tmpdir(), `rex-handover-${randomUUID()}.bundle`); writeFileSync(file, Buffer.from(bundle, 'base64'));
+    try { await git(project, ['bundle', 'verify', file]); await git(project, ['fetch', '--no-tags', file, `+refs/heads/${branch}:refs/rex-handover/${branch}`]); source = `refs/rex-handover/${branch}`; }
+    catch (error) { throw new Error(`The work on ${branch} could not be unpacked here: ${String(error.message || error).split('\n')[0].slice(0, 200)}`); }
+    finally { rmSync(file, { force: true }); }
+  } else {
+    try { await git(project, ['cat-file', '-e', `${head}^{commit}`]); } catch { throw new Error(`Branch ${branch} is not on this computer yet (its last commit ${head.slice(0, 8)} is missing). Fetch it, then move the agent.`); }
+  }
+  if (existsSync(directory)) {
+    if (await git(directory, ['status', '--porcelain']).catch(() => 'x')) throw new Error(`The worktree ${directory} already has changes here, so the moved work was not put over them.`);
+    await git(directory, ['checkout', '-B', branch, source]);
+  } else {
+    mkdirSync(path.dirname(directory), { recursive: true });
+    await git(project, ['worktree', 'add', '-B', branch, directory, source]);
+  }
+  return { worktree: directory, branch, head: await git(directory, ['rev-parse', 'HEAD']) };
+}
+
+export class Handover {
+  constructor(desk) { this.desk = desk; this.store = desk.store; }
+  async serve(command) {
+    const desk = this.desk, agent = desk.specialists.get(command.agentId), run = agent.runId ? this.store.get('run', agent.runId) : null;
+    if (run && ['starting', 'running', 'queued', 'verifying'].includes(run.state)) throw new Error(`${agent.name} is still working here.`);
+    const saved = await saveWork({ worktree: run?.worktree || '', project: desk.specialists.folder(agent) || run?.projectPath || '', agentName: agent.name, to: command.input?.to || 'the other computer', ownFiles: this.ownFiles(agent) });
+    const { worktree, ...shared } = saved;
+    this.store.put('handover', command.id, { id: command.id, agentId: agent.id, ...shared, from: worktree || '', at: new Date().toISOString() });
+    return { saved: true };
+  }
+  async request(agent, { to, timeout = 120000 } = {}) {
+    const peers = this.desk.peers, id = randomUUID();
+    this.store.put('peercmd', id, { id, target: agent.node, action: 'handover-save', agentId: agent.id, input: { to }, at: new Date().toISOString(), done: false });
+    const until = Date.now() + timeout;
+    while (Date.now() < until) {
+      const command = this.store.get('peercmd', id), saved = this.store.get('handover', id);
+      if (command?.done && command.error) throw new Error(`${peers.deviceName(agent.node)} could not save ${agent.name}'s work: ${command.error}`);
+      if (saved) { this.store.delete('handover', id); return saved; }
+      await new Promise(resolve => setTimeout(resolve, 700));
+    }
+    throw new Error(`${peers.deviceName(agent.node)} did not answer in time, so ${agent.name}'s work was not saved and it stayed there.`);
+  }
+  ownFiles(agent) {
+    const files = new Map();
+    for (const runId of [agent.runId, ...Object.values(agent.roomRuns || {})].filter(Boolean)) {
+      for (const event of this.store.events(runId, { limit: 100000 })) {
+        if (event.kind !== 'agent-file' || !event.file) continue;
+        const at = String(event.createdAt || ''), was = files.get(String(event.file));
+        if (!was || at >= was.at) files.set(String(event.file), { file: String(event.file), sha: String(event.sha || ''), at });
+      }
+    }
+    return [...files.values()].map(({ file, sha }) => ({ file, sha }));
+  }
+  pickUp(input) { return pickUp(input); }
+  directoryFor(agent, branch, project = '') { return path.join(workFolder(project, this.store.directory, this.store.config?.().repositories || []), 'worktrees', `${slug(agent.slug || agent.name, 40)}-${slug(branch, 60)}`); }
+}

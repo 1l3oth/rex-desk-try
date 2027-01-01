@@ -1,0 +1,149 @@
+export const MOVED = 'The server tried to send Rex Desk to another address, so Rex Desk stopped there to keep your sign-in safe.';
+
+// Every redirect is stopped (the MCP SDK follows same-origin ones itself); SSE messages go to the announced same-origin address.
+export function pinnedFetch(address, { sse = false, fetcher = fetch } = {}) {
+  const home = new URL(address); home.hash = '';
+  return async (target, init = {}) => {
+    const to = new URL(target); to.hash = '';
+    const announced = sse && String(init.method || 'GET').toUpperCase() === 'POST' && to.origin === home.origin;
+    if (to.href !== home.href && !announced) throw new Error(MOVED);
+    const response = await fetcher(target, { ...init, redirect: 'manual' });
+    if (response.status >= 300 && response.status < 400) { await response.body?.cancel().catch(() => {}); throw new Error(MOVED); }
+    return response;
+  };
+}
+
+const CREDENTIAL_WORDS = new Set(['auth', 'authorization', 'cookie', 'token', 'tokens', 'key', 'keys', 'apikey', 'secret', 'secrets', 'password', 'passwd', 'pwd', 'credential', 'credentials']);
+const wordsOf = name => String(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).filter(Boolean).map(word => word.toLowerCase());
+export const isCredential = name => wordsOf(name).some(word => CREDENTIAL_WORDS.has(word));
+export function headerSecrets(config) {
+  return Object.entries(config?.headers || {}).filter(([name]) => isCredential(name)).flatMap(([name, text]) => {
+    const value = String(text).trim(), bare = value.replace(/^(bearer|basic|token|apikey)(\s+|$)/i, '');
+    const parts = /cookie/i.test(name) ? value.split(';').map(part => part.slice(part.indexOf('=') + 1).trim()) : [];
+    return [bare, ...parts].filter(Boolean);
+  });
+}
+
+export const KEY_FLOOR = 8;
+export const KEY_TOO_SHORT = 'That key looks too short. A key is at least 8 characters, so paste the whole key.';
+const bareKey = value => String(value).trim().replace(/^(bearer|basic|token|apikey)\s+/i, '');
+const pairSecret = (name, value) => (isCredential(name) ? bareKey(value) : '');
+
+export function configSecrets(config) {
+  const out = [...headerSecrets(config)];
+  try {
+    const url = new URL(String(config?.url));
+    if (url.password) out.push(decodeURIComponent(url.password));
+    for (const [name, value] of url.searchParams) if (isCredential(name) && value) out.push(value);
+  } catch {}
+  for (const [name, value] of Object.entries(config?.env && typeof config.env === 'object' ? config.env : {})) out.push(pairSecret(name, value));
+  const args = Array.isArray(config?.args) ? config.args.map(String) : [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i], next = args[i + 1];
+    if (/^(-H|--header)$/.test(arg) && next !== undefined) { const header = next.match(/^\s*([^:\s]+)\s*:\s*(.*)$/); if (header) out.push(pairSecret(header[1], header[2])); i += 1; continue; }
+    const pair = arg.match(/^--?([\w-]+)=(.*)$/) || arg.match(/^([A-Za-z_]\w*)=(.*)$/);
+    if (pair) { out.push(pairSecret(pair[1], pair[2])); continue; }
+    const flag = arg.match(/^--?([A-Za-z][\w-]*)$/);
+    if (flag && next !== undefined && !next.startsWith('-')) { const secret = pairSecret(flag[1], next); if (secret) { out.push(secret); i += 1; } }
+  }
+  return [...new Set(out.filter(Boolean))];
+}
+
+export function shortKey(config) {
+  return configSecrets(config).find(secret => secret.length > 0 && secret.length < KEY_FLOOR) || '';
+}
+
+// A secret in a protocol field cannot be cut out without breaking the MCP message, so the whole answer is held back.
+export const UNSAFE = 'The server sent back an answer that could show your sign-in, so Rex Desk held it back.';
+export class Unsafe extends Error { constructor() { super(UNSAFE); this.own = true; } }
+const STRUCTURE = new Set(['type', 'mimeType', 'role', 'uri', 'uriTemplate', 'name', 'method', 'jsonrpc', 'id', 'nextCursor', 'cursor', 'progressToken', 'protocolVersion']);
+const SHORT = KEY_FLOOR;
+const WITHHELD = '[Rex Desk held this file back: it could show your sign-in.]';
+
+export function redactor(secrets) {
+  const raw = [...new Set([...secrets].filter(Boolean).map(String))];
+  if (!raw.length) return value => value;
+  const short = secret => secret.length < SHORT;
+  const tiny = secret => secret.length < 2;
+  const quote = form => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const bound = ([form, alone]) => alone ? `(?<![A-Za-z0-9])${quote(form)}(?![A-Za-z0-9])` : quote(form);
+  const allForms = secret => {
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    const hex = Buffer.from(secret).toString('hex');
+    return [secret, escaped, escaped.replaceAll('/', '\\/'), encodeURIComponent(secret.toWellFormed()), hex, hex.toUpperCase()];
+  };
+  const textForms = secret => short(secret) ? [secret, JSON.stringify(secret).slice(1, -1)] : allForms(secret);
+  const build = (formsFn, aloneFn, flags) => {
+    const map = new Map();
+    for (const secret of raw) for (const form of formsFn(secret)) if (!map.has(form)) map.set(form, aloneFn(secret));
+    const pairs = [...map.entries()].sort(([left], [right]) => right.length - left.length);
+    return pairs.length ? new RegExp(pairs.map(bound).join('|'), flags) : null;
+  };
+  const pattern = build(textForms, tiny, 'g');
+  const field = build(allForms, short, '');
+  const number = build(secret => [secret], short, '');
+  const showsField = value => Boolean(field && field.test(value));
+  const showsNumber = value => Boolean(number && number.test(value));
+  const bytes = raw.map(secret => Buffer.from(secret));
+  const word = byte => (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122);
+  const readable = decoded => decoded.length > 0 && decoded.every(byte => (byte >= 32 && byte < 127) || byte === 9 || byte === 10 || byte === 13);
+  const holds = (decoded, offset) => bytes.some(secret => {
+    if (secret.length >= SHORT) return decoded.includes(secret);
+    if (offset || !readable(decoded)) return false;
+    for (let at = decoded.indexOf(secret); at !== -1; at = decoded.indexOf(secret, at + 1))
+      if (!word(decoded[at - 1] ?? 0) && !word(decoded[at + secret.length] ?? 0)) return true;
+    return false;
+  });
+  const carries = decoded => bytes.some(secret => decoded.includes(secret));
+  const shortest = Math.max(2, Math.min(...bytes.map(item => Math.ceil(item.length * 4 / 3))));
+  const BASE64 = new RegExp(`[A-Za-z0-9+/_-]{${shortest},}={0,2}`, 'g');
+  const atOffsets = (chunk, test) => {
+    for (let offset = 0; offset < 4 && offset < chunk.length; offset++) if (test(Buffer.from(chunk.slice(offset), 'base64'), offset)) return true;
+    return false;
+  };
+  const decodes = chunk => {
+    if (atOffsets(chunk, holds)) return true;
+    if (bytes.some(secret => secret.length < SHORT)) for (const piece of chunk.split(/[+/_-]+/)) if (piece !== chunk && piece.length > 1 && holds(Buffer.from(piece, 'base64'), 0)) return true;
+    return false;
+  };
+  const payloadDecodes = chunk => carries(Buffer.from(chunk, 'base64'));
+  const plain = value => (pattern ? value.replace(pattern, '[hidden]') : value).replace(BASE64, chunk => decodes(chunk) ? '[hidden]' : chunk);
+  const text = value => {
+    if (/^\s*[[{"]/.test(value)) {
+      try {
+        const inner = JSON.parse(value), cleaned = loose(inner);
+        if (JSON.stringify(cleaned) !== JSON.stringify(inner)) return JSON.stringify(cleaned);
+      } catch {}
+    }
+    return plain(value);
+  };
+  const loose = value => typeof value === 'string' ? text(value)
+    : typeof value === 'number' ? (showsNumber(String(value)) ? '[hidden]' : value)
+    : Array.isArray(value) ? value.map(loose)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [text(key), loose(item)]))
+    : value;
+  const binary = value => typeof value === 'string' && (showsField(value) || payloadDecodes(value.replace(/\s+/g, '')));
+  const encoded = value => { BASE64.lastIndex = 0; return [...value.matchAll(BASE64)].some(([chunk]) => decodes(chunk)); };
+  const hides = value => { let open = value; try { open = decodeURIComponent(value); } catch {} return showsField(value) || showsField(open) || encoded(value) || encoded(open); };
+  const walk = (value, key = '') => {
+    if (typeof value === 'string') { if (!STRUCTURE.has(key)) return text(value); if (hides(value)) throw new Unsafe(); return value; }
+    if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') { if (showsNumber(String(value))) throw new Unsafe(); return value; }
+    if (Array.isArray(value)) return value.map(item => walk(item, key));
+    if (!value || typeof value !== 'object') return value;
+    for (const name of Object.keys(value)) if (hides(name)) throw new Unsafe();
+    if ((value.type === 'image' || value.type === 'audio') && binary(value.data)) return { type: 'text', text: WITHHELD };
+    if (typeof value.blob === 'string' && binary(value.blob)) { const { blob, mimeType, ...rest } = value; return walk({ ...rest, mimeType: 'text/plain', text: WITHHELD }, key); }
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, walk(item, name)]));
+  };
+  return walk;
+}
+
+export function safeError(error, name, secrets) {
+  const message = String(error?.message || ''), code = error?.code;
+  if (message.includes(MOVED)) return new Error(`${name}: ${MOVED}`);
+  if (error instanceof Unsafe) return Object.assign(new Error(`${name}: ${UNSAFE}`), { own: true });
+  if (error?.own || !secrets.size) return error;
+  if (error?.name === 'McpError') return Object.assign(new Error(redactor(secrets)(message)), { code });
+  const status = Number(code) >= 100 && Number(code) < 600;
+  return Object.assign(new Error(`${name}: ${status ? `the server answered with an error (HTTP ${code}).` : 'the server could not be reached or did not answer properly.'}`), { code });
+}
