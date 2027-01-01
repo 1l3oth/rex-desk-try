@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-24T00:00:00Z",
+  "title": "Design System: Rex Desk",
+  "extensions": {
+    "colorMeta": {
+      "accent": { "role": "primary", "displayName": "Signal Blue", "dark": "accent-dark", "tonalRamp": ["#0a1f40", "#0f3266", "#0b4ea2", "#0969da", "#4c8dff", "#80b3ff", "#b6e3ff", "#ddf4ff"] },
+      "amber": { "role": "secondary", "displayName": "Waiting Amber", "dark": "amber-dark", "tonalRamp": ["#3b2300", "#5c3a00", "#7d4e00", "#9a6700", "#e5a100", "#f2c14e", "#ffd166", "#fff8c5"] },
+      "green": { "role": "tertiary", "displayName": "Outcome Green", "dark": "green-dark", "tonalRamp": ["#0b2e17", "#0f4a22", "#116329", "#1a7f37", "#3fb950", "#6fdd8b", "#aceebb", "#dafbe1"] },
+      "red": { "role": "tertiary", "displayName": "Failure Red", "dark": "red-dark", "tonalRamp": ["#4c0a10", "#82071e", "#a40e26", "#cf222e", "#f85149", "#ff8182", "#ffcecb", "#ffebe9"] },
+      "violet": { "role": "tertiary", "displayName": "Source Violet", "dark": "violet-dark", "tonalRamp": ["#271052", "#3e1f79", "#6639ba", "#8250df", "#b392f0", "#d2b8ff", "#ecd8ff", "#fbefff"] },
+      "bg": { "role": "neutral", "displayName": "Shell", "dark": "bg-dark", "tonalRamp": ["#121418", "#16181d", "#1c1f25", "#23272e", "#2c313a", "#59636e", "#d0d7de", "#f6f8fa"] },
+      "panel": { "role": "neutral", "displayName": "Panel", "dark": "panel-dark" },
+      "raised": { "role": "neutral", "displayName": "Raised", "dark": "raised-dark" },
+      "sunken": { "role": "neutral", "displayName": "Sunken", "dark": "sunken-dark" },
+      "line": { "role": "neutral", "displayName": "Hairline", "dark": "line-dark" },
+      "line-soft": { "role": "neutral", "displayName": "Soft Hairline", "dark": "line-soft-dark" },
+      "ink": { "role": "neutral", "displayName": "Ink", "dark": "ink-dark", "tonalRamp": ["#1f2328", "#59636e", "#6e7781", "#7d8592", "#9aa3b1", "#c4ccd4", "#e6e8eb", "#f6f8fa"] },
+      "muted": { "role": "neutral", "displayName": "Muted", "dark": "muted-dark" },
+      "faint": { "role": "neutral", "displayName": "Faint", "dark": "faint-dark" },
+      "status-bg": { "role": "neutral", "displayName": "Status Band", "dark": "status-bg-dark" },
+      "status-need": { "role": "secondary", "displayName": "Status Needs-You", "dark": "status-need-dark" }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "Page titles and the issue detail heading; the largest text in the product." },
+      "headline": { "displayName": "Headline", "purpose": "Pane titles, decision headings, issue preview title, setup steps." },
+      "body": { "displayName": "Body", "purpose": "Rows, buttons, inputs, transcript text. Tabular numerals throughout." },
+      "meta": { "displayName": "Meta", "purpose": "Sublines, status bar, timestamps, secondary row lines, pane footers." },
+      "label": { "displayName": "Label", "purpose": "Uppercase sidebar, run-group, proof-column and board headings." },
+      "mono": { "displayName": "Mono", "purpose": "Issue numbers, branches, tool names, code and tool output only." }
+    },
+    "shadows": [
+      { "name": "overlay", "value": "0 16px 48px rgba(31,35,40,.18)", "dark": "0 20px 60px rgba(0,0,0,.55)", "purpose": "Dialogs, picker popovers and the toast only." },
+      { "name": "focus-ring", "value": "0 0 0 2px var(--accent-soft)", "purpose": "Focused inputs and the pane composer, with an accent border." },
+      { "name": "active-inset", "value": "inset 0 2px 0 var(--accent)", "purpose": "Active run tab and focused pane header; amber variant marks a pane that needs you." },
+      { "name": "segment-ring", "value": "0 0 0 1px var(--line)", "purpose": "Active segment in segmented switches; quiet count badges." },
+      { "name": "live-pulse", "value": "0 0 0 4px var(--accent-soft)", "purpose": "Animated halo on the running state dot (1.8s)." }
+    ],
+    "motion": [
+      { "name": "ease", "value": "cubic-bezier(.16,1,.3,1)", "purpose": "Default easing for state transitions, chevrons, pane head inset, toast entry." },
+      { "name": "control", "value": "120ms", "purpose": "Button and board-card background/border transitions." },
+      { "name": "chevron", "value": "150ms", "purpose": "Disclosure and picker chevron rotation." },
+      { "name": "pane-state", "value": "200ms", "purpose": "Pane header inset change on focus or needs-you." },
+      { "name": "toast-in", "value": "250ms", "purpose": "Toast rises 6px and fades in." },
+      { "name": "live", "value": "1.8s infinite", "purpose": "Running state dot pulse." },
+      { "name": "reduced-motion", "value": "prefers-reduced-motion: reduce", "purpose": "Disables all animation and transition." }
+    ],
+    "breakpoints": [
+      { "name": "narrow-sidebar", "value": "1100px", "purpose": "Sidebar narrows from 300px to 260px." },
+      { "name": "single-column", "value": "900px", "purpose": "Pane grids and the Needs you split collapse to one column." },
+      { "name": "mobile", "value": "700px", "purpose": "Activity bar moves to a fixed 52px bottom bar; status bar hides; page flows." },
+      { "name": "pane-proof-column", "value": "720px (container)", "purpose": "Pane container query: proof becomes a 260px right column." },
+      { "name": "pane-compact", "value": "420px (container)", "purpose": "Pane container query: provider label hides." }
+    ],
+    "shell": {
+      "activityBar": "48px",
+      "sidebar": "300px (260px at 1100px)",
+      "statusBar": "22px",
+      "tabStrip": "34px",
+      "paneHead": "34px",
+      "paneSub": "26px",
+      "paneFoot": "36px",
+      "issueRow": "30px",
+      "maxPanes": 4
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single accent action in a region, such as Analyze & run.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Analyze &amp; run</button>",
+      "css": ".ds-btn { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:1px solid var(--line,#2c313a); border-radius:6px; background:var(--raised,#23272e); color:var(--ink,#e6e8eb); font:500 12px/1 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; cursor:pointer; transition:background .12s, border-color .12s; } .ds-btn-primary { background:var(--accent,#4c8dff); border-color:var(--accent,#4c8dff); color:var(--accent-ink,#fff); } .ds-btn-primary:hover { filter:brightness(1.08); } .ds-btn:focus-visible { outline:2px solid var(--accent,#4c8dff); outline-offset:1px; }"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Raised, hairline-bordered secondary action.",
+      "html": "<button class=\"ds-btn-default\">Open evidence</button>",
+      "css": ".ds-btn-default { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:1px solid var(--line,#2c313a); border-radius:6px; background:var(--raised,#23272e); color:var(--ink,#e6e8eb); font:500 12px/1 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; cursor:pointer; transition:background .12s, border-color .12s; } .ds-btn-default:hover { background:var(--hover,#252a32); border-color:var(--control-hover,#4a5260); } .ds-btn-default:focus-visible { outline:2px solid var(--accent,#4c8dff); outline-offset:1px; }"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Transparent tertiary action in toolbars and pane headers.",
+      "html": "<button class=\"ds-btn-quiet\">Close</button>",
+      "css": ".ds-btn-quiet { display:inline-flex; align-items:center; height:24px; padding:0 8px; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--muted,#9aa3b1); font:500 11.5px/1 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; cursor:pointer; transition:background .12s; } .ds-btn-quiet:hover { background:var(--hover,#252a32); color:var(--ink,#e6e8eb); } .ds-btn-quiet:focus-visible { outline:2px solid var(--accent,#4c8dff); outline-offset:1px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Sunken 28px field with accent border and soft ring on focus.",
+      "html": "<input class=\"ds-input\" placeholder=\"Reply or steer this agent\">",
+      "css": ".ds-input { width:260px; min-height:28px; padding:4px 8px; border:1px solid var(--line,#2c313a); border-radius:6px; background:var(--sunken,#121418); color:var(--ink,#e6e8eb); font:12px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; caret-color:var(--accent,#4c8dff); } .ds-input::placeholder { color:var(--faint,#7d8592); } .ds-input:focus { outline:0; border-color:var(--accent,#4c8dff); box-shadow:0 0 0 2px var(--accent-soft,rgba(76,141,255,.15)); }"
+    },
+    {
+      "name": "Layout Switch",
+      "kind": "nav",
+      "refersTo": "segmented-switch",
+      "description": "Single / Split / Grid pane layout segmented control with drawn glyphs.",
+      "html": "<div class=\"ds-seg\" role=\"group\" aria-label=\"Pane layout\"><button aria-pressed=\"false\"><span class=\"ds-glyph\"><i></i></span></button><button aria-pressed=\"true\" class=\"on\"><span class=\"ds-glyph two\"><i></i><i></i></span></button><button aria-pressed=\"false\"><span class=\"ds-glyph four\"><i></i><i></i><i></i><i></i></span></button></div>",
+      "css": ".ds-seg { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--line,#2c313a); border-radius:6px; background:var(--sunken,#121418); } .ds-seg button { display:inline-flex; align-items:center; height:20px; padding:0 7px; border:0; border-radius:4px; background:transparent; color:var(--muted,#9aa3b1); cursor:pointer; } .ds-seg button:hover:not(.on) { color:var(--ink,#e6e8eb); } .ds-seg button.on { background:var(--raised,#23272e); color:var(--ink,#e6e8eb); box-shadow:0 0 0 1px var(--line,#2c313a); } .ds-seg button:focus-visible { outline:2px solid var(--accent,#4c8dff); outline-offset:1px; } .ds-glyph { display:grid; gap:1.5px; width:14px; height:11px; } .ds-glyph.two { grid-template-columns:1fr 1fr; } .ds-glyph.four { grid-template:1fr 1fr/1fr 1fr; } .ds-glyph i { border:1.3px solid currentColor; border-radius:1.5px; }"
+    },
+    {
+      "name": "State Tags",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "18px pills: working blue, waiting amber, done green, failed red, with a pulsing live dot.",
+      "html": "<span class=\"ds-tag ds-working\"><span class=\"ds-dot\"></span>Running</span> <span class=\"ds-tag ds-waiting\">Waiting</span> <span class=\"ds-tag ds-done\">Ready for review</span> <span class=\"ds-tag ds-failed\">Failed</span>",
+      "css": ".ds-tag { display:inline-flex; align-items:center; gap:5px; height:18px; padding:0 7px; border-radius:9px; background:var(--line-soft,#252931); color:var(--muted,#9aa3b1); font:500 10.5px/1 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; } .ds-working { background:var(--accent-soft,rgba(76,141,255,.15)); color:var(--accent,#4c8dff); } .ds-waiting { background:var(--amber-soft,rgba(229,161,0,.12)); color:var(--amber,#e5a100); } .ds-done { background:var(--green-soft,rgba(63,185,80,.13)); color:var(--green,#3fb950); } .ds-failed { background:var(--red-soft,rgba(248,81,73,.13)); color:var(--red,#f85149); } .ds-dot { width:7px; height:7px; border-radius:50%; background:currentColor; animation:ds-live 1.8s cubic-bezier(.16,1,.3,1) infinite; } @keyframes ds-live { 0%,100% { box-shadow:0 0 0 0 var(--accent-soft,rgba(76,141,255,.15)); } 50% { box-shadow:0 0 0 4px var(--accent-soft,rgba(76,141,255,.15)); } } @media (prefers-reduced-motion:reduce) { .ds-dot { animation:none; } }"
+    },
+    {
+      "name": "Issue Row",
+      "kind": "custom",
+      "refersTo": "issue-row",
+      "description": "One-line 30px sidebar issue row; selected carries a 2px accent left border.",
+      "html": "<div class=\"ds-row\"><input type=\"checkbox\"><span class=\"ds-num\">#4812</span><span class=\"ds-title\">Checkout total ignores coupon on retry</span><span class=\"ds-sd\"></span></div><div class=\"ds-row sel\"><input type=\"checkbox\" checked><span class=\"ds-num\">#4807</span><span class=\"ds-title\">Session expires mid-upload</span><span class=\"ds-sd w\"></span></div>",
+      "css": ".ds-row { display:flex; align-items:center; gap:8px; width:300px; min-height:30px; padding:0 12px 0 10px; border-left:2px solid transparent; border-bottom:1px solid var(--line-soft,#252931); background:var(--panel,#1c1f25); color:var(--ink,#e6e8eb); font:12px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; } .ds-row:hover { background:var(--hover,#252a32); } .ds-row.sel { background:var(--selected,#1f2b3d); border-left-color:var(--accent,#4c8dff); } .ds-row.sel .ds-title { font-weight:500; } .ds-row input { margin:0; width:13px; height:13px; accent-color:var(--accent,#4c8dff); } .ds-num { min-width:38px; font:11px 'Cascadia Code',Consolas,monospace; color:var(--faint,#7d8592); } .ds-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ds-sd { width:7px; height:7px; border-radius:50%; background:var(--green,#3fb950); } .ds-sd.w { background:var(--amber,#e5a100); }"
+    },
+    {
+      "name": "Agent Run Pane",
+      "kind": "card",
+      "refersTo": "pane-head",
+      "description": "Signature pane: header with focus inset, branch subline with progress, transcript with a tool-call row, composer footer.",
+      "html": "<section class=\"ds-pane\"><header class=\"ds-ph\"><span class=\"ds-sd2\"></span><h2>Main agent</h2><span class=\"ds-prov\">Claude</span></header><div class=\"ds-psub\"><code>rex/4812-coupon-retry</code><span class=\"ds-prog\">3 / 5 tool calls · 12m</span></div><div class=\"ds-tx\"><div class=\"ds-lbl\"><strong>Agent</strong><time>14:02</time></div><p>Reproduced the bug. Running the regression suite next.</p><div class=\"ds-tool\"><strong>Bash</strong><span>npm test -- checkout</span><time>2s</time></div></div><footer class=\"ds-pf\"><input placeholder=\"Reply or steer\"></footer></section>",
+      "css": ".ds-pane { display:flex; flex-direction:column; width:420px; background:var(--panel,#1c1f25); border:1px solid var(--line,#2c313a); color:var(--ink,#e6e8eb); font:12px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; } .ds-ph { display:flex; align-items:center; gap:8px; height:34px; padding:0 6px 0 12px; border-bottom:1px solid var(--line-soft,#252931); box-shadow:inset 0 2px 0 var(--accent,#4c8dff); } .ds-ph h2 { margin:0; font-size:12.5px; font-weight:600; } .ds-prov { font-size:11px; color:var(--faint,#7d8592); } .ds-sd2 { width:7px; height:7px; border-radius:50%; background:var(--accent,#4c8dff); } .ds-psub { display:flex; align-items:center; gap:6px; min-height:26px; padding:0 12px; border-bottom:1px solid var(--line-soft,#252931); font-size:11px; color:var(--muted,#9aa3b1); } .ds-psub code { font:11px 'Cascadia Code',Consolas,monospace; color:var(--ink,#e6e8eb); } .ds-prog { margin-left:auto; color:var(--faint,#7d8592); } .ds-tx { padding:10px 12px 12px; } .ds-tx p { margin:0 0 10px; line-height:1.6; } .ds-lbl { display:flex; gap:6px; margin-bottom:2px; font-size:10.5px; color:var(--faint,#7d8592); } .ds-lbl strong { color:var(--muted,#9aa3b1); } .ds-lbl time { margin-left:auto; } .ds-tool { display:flex; align-items:center; gap:7px; height:24px; padding:0 8px; border:1px solid var(--line-soft,#252931); border-radius:5px; background:var(--sunken,#121418); font-size:11px; color:var(--muted,#9aa3b1); } .ds-tool strong { font:500 11px 'Cascadia Code',Consolas,monospace; color:var(--ink,#e6e8eb); } .ds-tool span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ds-tool time { font-size:10px; color:var(--faint,#7d8592); } .ds-pf { display:flex; min-height:36px; align-items:center; padding:5px 8px 5px 12px; border-top:1px solid var(--line-soft,#252931); } .ds-pf input { flex:1; height:26px; padding:0 8px; border:1px solid var(--line,#2c313a); border-radius:5px; background:var(--sunken,#121418); color:inherit; font:inherit; } .ds-pf input:focus { outline:0; border-color:var(--accent,#4c8dff); box-shadow:0 0 0 2px var(--accent-soft,rgba(76,141,255,.15)); }"
+    },
+    {
+      "name": "Approval Decision",
+      "kind": "card",
+      "refersTo": "decision-approval",
+      "description": "Inline approval answered inside the pane that asks; amber because it waits on the person.",
+      "html": "<div class=\"ds-dec\"><h3>Allow the agent to push branch rex/4812-coupon-retry?</h3><div class=\"ds-act\"><button class=\"ds-ok\">Approve</button><button class=\"ds-no\">Deny</button></div></div>",
+      "css": ".ds-dec { width:380px; padding:10px 12px; border:1px solid var(--amber-line,rgba(229,161,0,.45)); border-radius:7px; background:var(--amber-soft,rgba(229,161,0,.12)); color:var(--ink,#e6e8eb); font:12px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; } .ds-dec h3 { margin:0 0 8px; font-size:12.5px; font-weight:600; line-height:1.45; } .ds-act { display:flex; gap:6px; } .ds-act button { height:24px; padding:0 8px; border-radius:5px; font:500 11.5px/1 inherit; cursor:pointer; } .ds-ok { border:1px solid var(--accent,#4c8dff); background:var(--accent,#4c8dff); color:#fff; } .ds-ok:hover { filter:brightness(1.08); } .ds-no { border:1px solid var(--line,#2c313a); background:var(--raised,#23272e); color:var(--ink,#e6e8eb); } .ds-no:hover { background:var(--hover,#252a32); } .ds-act button:focus-visible { outline:2px solid var(--accent,#4c8dff); outline-offset:1px; }"
+    },
+    {
+      "name": "Status Bar",
+      "kind": "nav",
+      "refersTo": "status-bar",
+      "description": "22px full-width band: machine, sync, workers, needs-you count.",
+      "html": "<footer class=\"ds-sb\"><span><i class=\"ds-on\"></i>Running on this computer</span><span>Synced</span><span>2 active · 3 workers</span><span class=\"ds-need\">1 needs you</span></footer>",
+      "css": ".ds-sb { display:flex; align-items:center; gap:14px; height:22px; padding:0 10px; background:var(--status-bg,#1b3260); color:var(--status-ink,#dbe7ff); font:11px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif; white-space:nowrap; } .ds-sb span { display:inline-flex; align-items:center; gap:6px; } .ds-on { width:6px; height:6px; border-radius:50%; background:#3fb950; box-shadow:0 0 0 2px rgba(63,185,80,.25); } .ds-need { margin-left:auto; color:var(--status-need,#ffd166); font-weight:600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Conductor's Console",
+    "overview": "Rex Desk is an editor-shaped workspace, not a page-per-thing admin dashboard. One developer conducts many agents, so every live run can sit on screen at once: a 48px activity bar, a contextual 300px sidebar, a main area of side-by-side run panes, and a 22px status bar. It is the developer-tool category standard played straight, at the craft level of GitHub dark and Raycast: near-black shell, one-step-lighter panels, 1px hairlines, one blue accent, and state colors that mean exactly one thing each.\n\nDensity is the point. Body type is 12px, metadata 11px, rows are 30px, and controls are 24 to 28px tall. Depth comes from tonal steps and hairlines, never from cards floating on shadows. Dark is the first-class theme (the document `theme-color` is the dark shell); light mirrors it token for token, following the system preference unless the person chooses. Components read tokens and never branch on theme.\n\nThe previous \"QA Acceptance Sheet\" world (petrol rail, spacious 14px layout) is retired; nothing from it carries forward.",
+    "keyCharacteristics": [
+      "Four-zone shell: activity bar, contextual sidebar, main, status bar.",
+      "Several runs visible at once in Single, Split or Grid pane layouts.",
+      "12px body, 11px metadata, system UI sans with Cascadia/Consolas mono for machine text.",
+      "Tonal layering plus 1px hairlines; shadows only for floating overlays.",
+      "One blue accent; amber reserved for whatever waits on the person."
+    ],
+    "rules": [
+      { "name": "The Amber Is Owed Rule", "body": "Amber means \"waiting on you\" and nothing else. Never use it for decoration, warnings about the system, or emphasis.", "section": "colors" },
+      { "name": "The One Meaning Rule", "body": "Blue is working or interactive, green is done, red is failed. A color never carries two meanings on the same screen.", "section": "colors" },
+      { "name": "The Token Mirror Rule", "body": "Every color is a custom property defined twice, under `:root` (light) and `html[data-theme=dark]`. Components reference tokens only.", "section": "colors" },
+      { "name": "The Machine Text Rule", "body": "Mono is for IDs, branches, tool names and output only. Never set prose, labels or headings in mono.", "section": "typography" },
+      { "name": "The Fifteen Pixel Ceiling Rule", "body": "No text exceeds 15px. Hierarchy comes from weight and color (ink vs. muted vs. faint), not size.", "section": "typography" },
+      { "name": "The Flat Panel Rule", "body": "Panes, cards, rows and the sidebar never carry drop shadows. If it does not float, it does not cast.", "section": "elevation" }
+    ],
+    "dos": [
+      "**Do** keep body text at 12px and metadata at 11px; reach for weight and ink/muted/faint before size.",
+      "**Do** define every new color as a token in both `:root` and `html[data-theme=dark]`.",
+      "**Do** separate regions with 1px `line` hairlines and rows with `line-soft`.",
+      "**Do** mark the active or focused thing with a 2px accent bar (left edge for rows and activity items, top inset for tabs and panes).",
+      "**Do** use amber, and only amber, for anything waiting on the person: counts, approvals, the needs-you pane inset.",
+      "**Do** set IDs, branches, tool names and output in Cascadia/Consolas mono at 11px.",
+      "**Do** let panes and lists ellipsize single lines rather than wrap in dense rows.",
+      "**Do** use the `cubic-bezier(.16,1,.3,1)` ease for short state transitions (120 to 250ms) and honor reduced motion, which disables all animation and transition."
+    ],
+    "donts": [
+      "**Don't** put drop shadows on panes, cards, rows or the sidebar; shadows belong to dialogs, popovers and toasts only.",
+      "**Don't** use amber for decoration or system warnings, or blue for anything that is not interactive or working.",
+      "**Don't** set text larger than 15px or build spacious hero-style layouts; this is a dense tool.",
+      "**Don't** set prose or headings in mono.",
+      "**Don't** branch component styles on theme; read tokens.",
+      "**Don't** reintroduce the retired petrol rail or the spacious 14px acceptance-sheet layout."
+    ]
+  }
+}

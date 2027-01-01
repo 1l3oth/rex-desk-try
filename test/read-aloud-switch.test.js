@@ -1,0 +1,100 @@
+import { source } from './ui-source.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../public/i18n.js'; // loaded before the stand-in page, so it keeps English and asks for nothing
+
+function page() {
+  const listeners = {}, feed = { replies: [] };
+  const reply = (id, text) => {
+    const md = { textContent: text, cloneNode: () => ({ textContent: text, querySelectorAll: () => [] }) };
+    const bubble = { querySelector: selector => (selector === '.md' ? md : null) }, message = { dataset: { msg: id } };
+    return { innerHTML: '', title: '', classList: { add() {}, remove() {} }, closest: selector => (selector === '.msg' ? message : selector === '.bubble' ? bubble : null) };
+  };
+  globalThis.document = {
+    querySelectorAll: () => feed.replies, querySelector: () => null, body: { contains: button => feed.replies.includes(button) },
+    addEventListener() {}
+  };
+  globalThis.window = { addEventListener: (name, listener) => { (listeners[name] ||= []).push(listener); } };
+  return { show: (...items) => { feed.replies = items.map(([id, text]) => reply(id, text)); }, open: () => (listeners.hashchange || []).forEach(listener => listener()) };
+}
+const storage = store => ({ store, getItem(key) { return this.store[key] ?? null; }, setItem(key, value) { this.store[key] = String(value); }, removeItem(key) { delete this.store[key]; } });
+const settle = () => new Promise(resolve => setTimeout(resolve, 40));
+
+test('Reply out loud is one switch for the whole app: on in one chat is on in the next, and stays after a reload', async () => {
+  globalThis.localStorage = storage({ 'rex-read-aloud': JSON.stringify(['run:a']) });
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ engine: 'standard' }) });
+  globalThis.Audio = class { play() { return Promise.resolve(); } pause() {} };
+  page();
+  const { readAloudOn, toggleReadAloud, stopSpeaking, wireSpeak } = await import('../ui/src/lib/speak.ts?switch');
+  wireSpeak(() => {});
+
+  assert.equal(readAloudOn('run:b'), true, 'someone who had it on in one chat has it on everywhere');
+  assert.equal(localStorage.getItem('rex-read-aloud-on'), '1');
+  assert.equal(localStorage.getItem('rex-read-aloud'), null, 'the old per-chat list is gone');
+  assert.equal(toggleReadAloud('run:b'), false, 'turning it off in another chat turns the one switch off');
+  assert.equal(readAloudOn('run:a'), false);
+  const reloaded = await import('../ui/src/lib/speak.ts?switch-reload');
+  assert.equal(reloaded.readAloudOn('run:a'), false, 'off stays off after a reload');
+  assert.equal(toggleReadAloud('run:a'), true);
+  stopSpeaking();
+  assert.equal(readAloudOn('run:z'), true, 'Stop does not turn reading aloud off');
+});
+
+test('the read-aloud switch, its message and the island all use the one app-wide value', async () => {
+  const read = file => source(file);
+  const km = JSON.parse(read('i18n/km.json'));
+  assert.match(read('chat-voice'), /if \(!ready\) \{ heard\.delete\(chatKey\); return; \}/, 'reading starts after the open chat\'s messages are in');
+  assert.match(read('chat-voice'), /Replies from all your agents are read aloud, with the name for chats you are not looking at./);
+  assert.ok(km['Replies from all your agents are read aloud, with the name for chats you are not looking at.']);
+  assert.match(read('chat-island.js'), /readAloudOn\(ctx\.draftKey\(\)\)/);
+});
+
+test('a new reply from another agent\'s chat is read with its name, one at a time and in order; Stop empties the queue; off is silent', async () => {
+  const spoken = [];
+  let hang = false;
+  globalThis.localStorage = storage({ 'rex-read-aloud-on': '1' });
+  globalThis.fetch = async (url, options = {}) => {
+    if (url === '/api/speak/engine') return { ok: true, json: async () => ({ engine: 'standard' }) };
+    const { text, lang } = JSON.parse(options.body); spoken.push([text.trim(), lang]); return { ok: true, blob: async () => new Blob(['x']) };
+  };
+  globalThis.Audio = class { play() { if (!hang) setTimeout(() => this.onended?.(), 5); return Promise.resolve(); } pause() {} };
+  page();
+  const { readOtherReply, stopSpeaking, toggleReadAloud, wireSpeak } = await import('../ui/src/lib/speak.ts?others');
+  wireSpeak(() => {});
+  const words = () => spoken.map(([text]) => text);
+
+  readOtherReply({ name: 'Maya', text: new Promise(resolve => setTimeout(() => resolve('**Done.** See [the page](https://x.dev) and `npm test`.'), 30)) });
+  readOtherReply({ name: 'Sora', text: 'Second reply.' });
+  readOtherReply({ name: 'Maya', text: 'សួស្តី ខ្ញុំបានធ្វើរួចហើយ។' });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.deepEqual(words(), ['Maya says: Done. See the page and npm test.', 'Sora says: Second reply.', 'Maya និយាយថា៖ សួស្តី ខ្ញុំបានធ្វើរួចហើយ។'], 'the name first, markdown and links cleaned like the open chat, in order');
+  assert.deepEqual(spoken.map(([, lang]) => lang), ['en', 'en', 'km'], 'the name is said in the reply\'s own language');
+
+  spoken.length = 0; hang = true;
+  readOtherReply({ name: 'Maya', text: 'A long reply.' }); readOtherReply({ name: 'Sora', text: 'Waiting behind it.' });
+  await settle(); assert.deepEqual(words(), ['Maya says: A long reply.'], 'one voice at a time: the next waits, it never cuts in');
+  stopSpeaking(); hang = false; await settle();
+  assert.deepEqual(words(), ['Maya says: A long reply.'], 'Stop empties the queue');
+  readOtherReply({ name: 'Sora', text: 'After the stop.' }); await settle();
+  assert.deepEqual(words(), ['Maya says: A long reply.', 'Sora says: After the stop.'], 'later replies are still read');
+
+  spoken.length = 0;
+  readOtherReply({ name: 'Maya', text: 'Not over the mic.', quiet: () => true }); await settle();
+  const late = new Promise(resolve => setTimeout(() => resolve('Came after it was turned off.'), 20));
+  readOtherReply({ name: 'Maya', text: late }); toggleReadAloud('run:x');
+  readOtherReply({ name: 'Sora', text: 'Off.' }); await new Promise(resolve => setTimeout(resolve, 60));
+  assert.deepEqual(words(), [], 'quiet while the mic is in use; off is silent, also for a reply waiting in the queue');
+});
+
+test('the notices watcher hands each new reply from another personal chat over once, never old ones, the open chat, group chats or muted chats', async () => {
+  // The notices module needs the page around it, so it is checked by reading it.
+  const { readFileSync } = await import('node:fs');
+  const notices = readFileSync(new URL('../ui/src/components/notices.tsx', import.meta.url), 'utf8');
+  const has = (text, why) => assert.ok(notices.includes(text), why);
+  has('if (!seen) { seen = new Set(recent.map(item => item.id)); return; }', 'what was there when the app loaded is never read');
+  has('const unseen = recent.filter(item => !seen!.has(item.id));', 'each notice once');
+  has("item.kind === 'reply' && ['run', 'main'].includes(item.target?.type) && item.key !== key && !looking.has(item.key) && !mutes.includes(item.key)", 'personal chats only, not the open one, not muted');
+  has('[...unseen].reverse()', 'oldest first');
+  has('readOtherReply({ name: who(item), text, quiet: () => voiceOnScreen() || Boolean(live.micBusy?.()) })', 'with its name, quiet over the mic and Voice mode');
+  assert.match(source('chat.js'), /micBusy: \(\) => /, 'the page tells the watcher when the mic is busy');
+});
