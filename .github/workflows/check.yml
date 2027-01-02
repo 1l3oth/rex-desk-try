@@ -1,0 +1,23 @@
+name: Click wait
+on: { push: { branches: ['click-wait'] } }
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - shell: bash
+        env: { REXDESK_BROWSER_SLOTS: 2 }
+        run: |
+          mkdir -p out; set +e; name='words typed on an approval with fields'
+          [ -f public/app/index.html ] || npm run build:ui > out/build.txt 2>&1
+          npm run lint -- test/new-look-tasks.test.js > out/lint.txt 2>&1; echo "lint $?" | tee out/sum.txt
+          for n in 1 2 3 4 5 6 7 8 9 10; do npm run test:one -- --test-name-pattern="$name" test/new-look-tasks.test.js > out/one-$n.txt 2>&1; echo "one $n $?" | tee -a out/sum.txt; done
+          python try/slow.py test/new-look-tasks.test.js
+          npm run test:one -- test/slow-new.test.js > out/slow-new.txt 2>&1; echo "slow reply, repaired $?" | tee -a out/sum.txt
+          npm run test:one -- test/slow-old.test.js > out/slow-old.txt 2>&1; echo "slow reply, old $?" | tee -a out/sum.txt
+          npm run test:one -- test/new-look-tasks.test.js > out/file.txt 2>&1; echo "file $?" | tee -a out/sum.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: checks, path: out, retention-days: 3 }

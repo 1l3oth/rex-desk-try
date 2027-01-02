@@ -89,7 +89,7 @@ import { plainCommand, startOf } from './card-command.js';
 import { settingsHere } from './terminals.js';
 import { voiceBriefing, VOICE_RULE, VOICE_REMINDER, VOICE_GREETING } from './voice-briefing.js';
 import { freeMemory } from './free-memory.js';
-import { HostRunner, forgetUntaken, hostAlive, installedGone, unreadOf, untaken } from './hosts.js';
+import { HostRunner, forgetUntaken, hostAlive, installedGone, leftBehind, unreadOf, untaken } from './hosts.js';
 import { dropCopies } from './versions.js';
 import { ReadyPrograms } from './ready-programs.js';
 import { LocalRunner, lightSystem, withoutRepeats } from './local-runner.js';
@@ -362,8 +362,12 @@ export class Desk {
   run(runId) { const run = this.store.get('run', runId); if (!run) throw new Error('Run not found.'); return run; }
   task(taskId) { const task = this.store.get('task', taskId); if (!task) throw new Error('Task not found.'); return task; }
   patchRun(runId, patch) { return this.store.put('run', runId, { ...this.run(runId), ...patch, updatedAt: now() }); }
+  // Part of every answer with the whole desk: the files of the projects are looked at again only every half minute.
   detection() {
-    return Object.fromEntries(this.store.config().repositories.map(repository => { const { detected } = effectiveRepository(repository); return [repository.id, { setupCommand: detected.setupCommand, testCommand: detected.testCommand, devCommand: detected.devCommand, from: detected.from, flow: Boolean(detected.flowRuntime), electron: Boolean(detected.electronRuntime) }]; }));
+    const { repositories } = this.store.config(), key = JSON.stringify(repositories), kept = this.detected;
+    if (kept?.key === key && Date.now() - kept.at < 30_000) return kept.found;
+    const found = Object.fromEntries(repositories.map(repository => { const { detected } = effectiveRepository(repository); return [repository.id, { setupCommand: detected.setupCommand, testCommand: detected.testCommand, devCommand: detected.devCommand, from: detected.from, flow: Boolean(detected.flowRuntime), electron: Boolean(detected.electronRuntime) }]; }));
+    this.detected = { key, at: Date.now(), found }; return found;
   }
   taskCounts() {
     const counts = { open: 0, waiting: 0, done: 0 };
@@ -794,8 +798,7 @@ export class Desk {
   }
   reattachHosts() {
     for (const run of this.store.list('run').filter(item => item.reattach === 'host')) {
-      const unread = run.host?.journal && existsSync(run.host.journal) && statSync(run.host.journal).size > (run.host.offset || 0);
-      if (!run.host || (!hostAlive(run.host.pid) && !unread)) {
+      if (!run.host || (!hostAlive(run.host.pid) && !leftBehind(run.host).news)) {
         const kept = untaken(run.host), message = run.a2aTurn ? '' : kept;
         // A message from outside gets a turn of its own again, so its sender gets the answer.
         if (kept && run.a2aTurn) deferA2a(this, run.a2aTurn);
@@ -1218,7 +1221,8 @@ export class Desk {
         this.readyPrograms.remember(runId, { ...kept, run: started }, plain && this.readyPrograms.allowed(own) ? { directory: runner.directory, ...(this.hostOptions || {}) } : null);
       } else this.readyPrograms.drop(runId, 'this turn is of another kind');
       if (attach) {
-        this.store.event(runId, 'phase', { text: 'Rex Desk restarted; the agent kept working and is followed again' }, true);
+        // Not for a program that went down with the computer: its turn says by itself that it ended.
+        if (hostAlive(attach.pid) || leftBehind(attach).ended) this.store.event(runId, 'phase', { text: 'Rex Desk restarted; the agent kept working and is followed again' }, true);
         this.activity.delete(runId); this.patchRun(runId, { state: 'running', reattach: undefined, activity: undefined });
         for (const item of this.store.list('delivery').filter(entry => entry.runId === runId && entry.state === 'turn')) { bound.add(item.id); if (item.handedOver === 'sent') unconfirmed.add(item.id); else if (item.handedOver === 'delivered') delivered.add(item.id); }
         begun = true; if (typeof run.turnAccount === 'string') turnAccount = run.turnAccount;

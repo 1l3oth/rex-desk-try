@@ -604,6 +604,8 @@ test('Needs you: words typed on an approval with fields never say yes; only its 
   await write(page, 'No'); await sendNow(page);
   const data = await answerOf(waitSent);
   assert.equal(data.action, 'decline'); assert.equal(data.content.feedback, 'No');
+  // A reload that cuts the No off before the computer replied puts it back in the box, and no Yes goes past words there. Once it arrived, the pick is forgotten.
+  await page.waitForFunction(() => !localStorage.getItem('rex-desk-ask:z1'));
   sent.length = 0; await page.reload(); await asks(page, 'The ask');
   await page.locator('.yd-tile', { hasText: 'dev' }).click();
   await page.getByRole('button', { name: 'Yes, go ahead', exact: true }).click(); await sendNow(page);
